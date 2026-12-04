@@ -6,6 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const targetUrl = env.VITE_API_PROXY_TARGET || env.VITE_API_BASE_URL || 'http://localhost:8080';
+  const devPort = Number(env.VITE_DEV_PORT) || 5173;
 
   return {
     plugins: [
@@ -13,7 +14,7 @@ export default defineConfig(({ mode }) => {
       tailwindcss()
     ],
     server: {
-      port: 5173,
+      port: devPort,
       proxy: {
         '/api': {
           target: targetUrl,
