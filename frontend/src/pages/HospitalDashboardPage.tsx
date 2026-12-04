@@ -154,10 +154,10 @@ export const HospitalDashboardPage: React.FC = () => {
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2">
               <MapPin className="h-3.5 w-3.5 text-slate-400" />
-              <span>{hospital?.address || 'Mangalagiri, Guntur District'}</span>
+              <span>{hospital?.address || 'Address unavailable'}</span>
               <span className="text-slate-300 dark:text-slate-600">·</span>
               <Phone className="h-3.5 w-3.5 text-slate-400" />
-              <span>{hospital?.phoneNumber || '+91 8645 280000'}</span>
+              <span>{hospital?.phoneNumber || 'Phone unavailable'}</span>
             </p>
           </div>
         </div>
@@ -307,7 +307,7 @@ export const HospitalDashboardPage: React.FC = () => {
                       <p className="font-semibold text-slate-900 dark:text-slate-100">{inc.detectionReason}</p>
                       <p className="text-slate-500 dark:text-slate-400">
                         Patient: <strong className="text-slate-800 dark:text-slate-200">{inc.patientName || 'Citizen User'}</strong> · Blood:{' '}
-                        <strong className="text-emerald-600 dark:text-emerald-400">{inc.bloodGroup || 'O+'}</strong>
+                        <strong className="text-emerald-600 dark:text-emerald-400">{inc.bloodGroup || 'Unknown'}</strong>
                       </p>
                     </div>
 
@@ -376,13 +376,13 @@ export const HospitalDashboardPage: React.FC = () => {
                 <div>
                   <span className="text-slate-500 block text-[10px]">Patient Name</span>
                   <span className="font-bold text-slate-900 dark:text-white">
-                    {selectedIncident.patientName || 'Sai Krishna VSK'}
+                    {selectedIncident.patientName || 'Unidentified Patient'}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-500 block text-[10px]">Blood Group</span>
                   <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {selectedIncident.bloodGroup || 'O+'}
+                    {selectedIncident.bloodGroup || 'Unknown'}
                   </span>
                 </div>
                 <div>
@@ -394,7 +394,7 @@ export const HospitalDashboardPage: React.FC = () => {
                 <div>
                   <span className="text-slate-500 block text-[10px]">Medical History</span>
                   <span className="text-slate-800 dark:text-slate-200">
-                    {selectedIncident.medicalConditions || 'Asthma (Mild)'}
+                    {selectedIncident.medicalConditions || 'None recorded'}
                   </span>
                 </div>
               </div>

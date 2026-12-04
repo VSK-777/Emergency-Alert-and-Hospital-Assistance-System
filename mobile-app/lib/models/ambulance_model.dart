@@ -1,3 +1,5 @@
+import '../core/constants/vvit_constants.dart';
+
 class AmbulanceModel {
   final int id;
   final String registrationNumber;
@@ -32,17 +34,21 @@ class AmbulanceModel {
           ? json['id']
           : int.tryParse(json['id']?.toString() ?? '0') ?? 0,
       registrationNumber:
-          json['registrationNumber'] ?? json['regNumber'] ?? 'AP 16 TE 108',
-      type: json['type'] ?? 'ALS',
-      status: json['status'] ?? 'IDLE',
-      driverName: json['driverName'] ?? 'Ramesh Babu',
-      driverPhone: json['driverPhone'] ?? '+91 98480 22338',
-      latitude: (json['latitude'] as num?)?.toDouble() ?? 16.3550,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? 80.5250,
-      hospitalName:
-          json['hospitalName'] ?? 'VVIT Community Health Trauma Center',
+          json['registrationNumber'] ?? json['regNumber'] ?? 'Unassigned Unit',
+      type: json['type'] ?? json['vehicleType'] ?? 'ALS',
+      status: json['status'] ?? 'AVAILABLE',
+      driverName: json['driverName'] ?? 'Assigned Driver',
+      driverPhone: json['driverPhone'] ?? '',
+      latitude:
+          (json['latitude'] as num?)?.toDouble() ??
+          VvitConstants.campusLatitude,
+      longitude:
+          (json['longitude'] as num?)?.toDouble() ??
+          VvitConstants.campusLongitude,
+      hospitalName: json['hospitalName'] ??
+          (json['hospital'] is Map ? json['hospital']['name'] : null),
       assignedIncidentId: json['assignedIncidentId'],
-      etaMinutes: json['etaMinutes'] ?? 6,
+      etaMinutes: json['etaMinutes'] ?? 0,
     );
   }
 

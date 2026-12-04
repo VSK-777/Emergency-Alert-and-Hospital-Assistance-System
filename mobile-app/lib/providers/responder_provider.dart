@@ -1,7 +1,8 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
+import '../core/constants/vvit_constants.dart';
 import '../core/network/api_client.dart';
-import '../core/storage/local_store.dart';
 import '../models/responder_model.dart';
 import 'auth_provider.dart';
 
@@ -13,6 +14,7 @@ class ResponderState {
   final Map<String, dynamic>? pendingDispatchAlert;
   final String? activeMissionId;
   final String? statusMessage;
+  final String? errorMessage;
 
   ResponderState({
     this.isLoading = false,
@@ -22,6 +24,7 @@ class ResponderState {
     this.pendingDispatchAlert,
     this.activeMissionId,
     this.statusMessage,
+    this.errorMessage,
   });
 
   ResponderState copyWith({
@@ -34,6 +37,7 @@ class ResponderState {
     String? activeMissionId,
     bool clearActiveMission = false,
     String? statusMessage,
+    String? errorMessage,
   }) {
     return ResponderState(
       isLoading: isLoading ?? this.isLoading,
@@ -47,21 +51,24 @@ class ResponderState {
           ? null
           : (activeMissionId ?? this.activeMissionId),
       statusMessage: statusMessage ?? this.statusMessage,
+      errorMessage: errorMessage,
     );
   }
 }
 
 class ResponderNotifier extends StateNotifier<ResponderState> {
   final ApiClient apiClient;
-  final LocalStore localStore;
 
-  ResponderNotifier({required this.apiClient, required this.localStore})
+  ResponderNotifier({required this.apiClient})
     : super(ResponderState(isLoading: true)) {
-    loadNearbyResponders(16.3533, 80.5238);
+    loadNearbyResponders(
+      VvitConstants.campusLatitude,
+      VvitConstants.campusLongitude,
+    );
   }
 
   Future<void> loadNearbyResponders(double lat, double lng) async {
-    state = state.copyWith(isLoading: true);
+    state = state.copyWith(isLoading: true, errorMessage: null);
     try {
       final response = await apiClient.dio.get(
         ApiEndpoints.respondersNearby(lat, lng),
@@ -70,69 +77,48 @@ class ResponderNotifier extends StateNotifier<ResponderState> {
         final list = (response.data as List)
             .map((e) => ResponderModel.fromJson(e))
             .toList();
-        await localStore.cacheResponders(list.map((e) => e.toJson()).toList());
-        state = state.copyWith(nearbyResponders: list, isLoading: false);
+        state = state.copyWith(
+          nearbyResponders: list,
+          isLoading: false,
+          errorMessage: null,
+        );
         return;
       }
-    } catch (_) {
-      final cached = await localStore.getCachedResponders();
-      if (cached.isNotEmpty) {
-        final list = cached.map((e) => ResponderModel.fromJson(e)).toList();
-        state = state.copyWith(nearbyResponders: list, isLoading: false);
-        return;
-      }
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Unexpected response while loading responders.',
+      );
+    } catch (e) {
+      final msg = e is DioException && e.message != null
+          ? e.message!
+          : 'Unable to load responders. Active internet connection required.';
+      state = state.copyWith(isLoading: false, errorMessage: msg);
     }
-
-    // Default seeded fallback responders
-    final fallbackList = [
-      ResponderModel(
-        id: 1,
-        fullName: 'Ramesh Kumar T',
-        phoneNumber: '+91 98765 43211',
-        email: 'responder@vvit.net',
-        organization: 'NSS - National Service Scheme',
-        verificationStatus: 'VERIFIED',
-        isAvailable: true,
-        skills: ['CPR Certified', 'Bleeding Control', 'AED', 'Immobilization'],
-        latitude: 16.3520,
-        longitude: 80.5240,
-        distanceKm: 0.2,
-      ),
-      ResponderModel(
-        id: 2,
-        fullName: 'Priya S',
-        phoneNumber: '+91 98765 43215',
-        email: 'volunteer.priya@vvit.net',
-        organization: 'Youth Red Cross Volunteer',
-        verificationStatus: 'VERIFIED',
-        isAvailable: true,
-        skills: ['BLS', 'First Aid', 'Triage Support', 'Oxygen Admin'],
-        latitude: 16.3585,
-        longitude: 80.5310,
-        distanceKm: 0.9,
-      ),
-    ];
-    await localStore.cacheResponders(
-      fallbackList.map((e) => e.toJson()).toList(),
-    );
-    state = state.copyWith(nearbyResponders: fallbackList, isLoading: false);
   }
 
-  Future<void> toggleAvailability(bool isAvailable) async {
-    state = state.copyWith(isOnCall: isAvailable);
+  Future<bool> toggleAvailability(bool isAvailable) async {
+    final prev = state.isOnCall;
+    state = state.copyWith(isOnCall: isAvailable, errorMessage: null);
     try {
       await apiClient.dio.put(
         ApiEndpoints.responderAvailability,
         queryParameters: {'isAvailable': isAvailable},
       );
-    } catch (_) {}
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isOnCall: prev,
+        errorMessage: 'Failed to update responder status online.',
+      );
+      return false;
+    }
   }
 
   void triggerSimulatedDispatchAlert(Map<String, dynamic> incidentData) {
     state = state.copyWith(
       pendingDispatchAlert: incidentData,
       statusMessage:
-          '🚨 New Emergency in your area (${incidentData['distance'] ?? '350m'})!',
+          'New Emergency in your area (${incidentData['distance'] ?? 'nearby'})',
     );
   }
 
@@ -164,6 +150,5 @@ class ResponderNotifier extends StateNotifier<ResponderState> {
 final responderNotifierProvider =
     StateNotifierProvider<ResponderNotifier, ResponderState>((ref) {
       final apiClient = ref.watch(apiClientProvider);
-      final localStore = ref.watch(localStoreProvider);
-      return ResponderNotifier(apiClient: apiClient, localStore: localStore);
+      return ResponderNotifier(apiClient: apiClient);
     });

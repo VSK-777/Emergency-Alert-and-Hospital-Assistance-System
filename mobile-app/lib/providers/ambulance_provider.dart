@@ -1,8 +1,7 @@
-import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
-import '../core/storage/local_store.dart';
 import '../models/ambulance_model.dart';
 import 'auth_provider.dart';
 
@@ -41,9 +40,8 @@ class AmbulanceState {
 
 class AmbulanceNotifier extends StateNotifier<AmbulanceState> {
   final ApiClient apiClient;
-  final LocalStore localStore;
 
-  AmbulanceNotifier({required this.apiClient, required this.localStore})
+  AmbulanceNotifier({required this.apiClient})
     : super(AmbulanceState(isLoading: true)) {
     loadAmbulances();
   }
@@ -56,121 +54,75 @@ class AmbulanceNotifier extends StateNotifier<AmbulanceState> {
         final list = (response.data as List)
             .map((e) => AmbulanceModel.fromJson(e))
             .toList();
-        await localStore.cacheAmbulances(list.map((e) => e.toJson()).toList());
         state = state.copyWith(ambulances: list, isLoading: false);
         return;
       }
-    } catch (_) {
-      // Local cache fallback
-      final cached = await localStore.getCachedAmbulances();
-      if (cached.isNotEmpty) {
-        final list = cached.map((e) => AmbulanceModel.fromJson(e)).toList();
-        state = state.copyWith(ambulances: list, isLoading: false);
-        return;
-      }
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Unexpected server response while loading fleet.',
+      );
+    } catch (e) {
+      final msg = e is DioException && e.message != null
+          ? e.message!
+          : 'Unable to reach fleet server. Online connection required.';
+      state = state.copyWith(isLoading: false, errorMessage: msg);
     }
-
-    // Default seeded fallback fleet
-    final fallbackList = [
-      AmbulanceModel(
-        id: 1,
-        registrationNumber: 'AP 16 TE 1081',
-        type: 'ALS (Advanced Life Support)',
-        status: 'AVAILABLE',
-        driverName: 'S. K. Naidu',
-        driverPhone: '+91 94401 23456',
-        latitude: 16.3530,
-        longitude: 80.5235,
-        hospitalName: 'AIIMS Mangalagiri',
-        etaMinutes: 6,
-      ),
-      AmbulanceModel(
-        id: 2,
-        registrationNumber: 'AP 16 TE 1082',
-        type: 'BLS (Basic Life Support)',
-        status: 'AVAILABLE',
-        driverName: 'K. Rama Rao',
-        driverPhone: '+91 94401 23457',
-        latitude: 16.4360,
-        longitude: 80.5650,
-        hospitalName: 'AIIMS Mangalagiri',
-        etaMinutes: 12,
-      ),
-      AmbulanceModel(
-        id: 3,
-        registrationNumber: 'AP 16 TE 1083',
-        type: 'ALS (Advanced Life Support)',
-        status: 'AVAILABLE',
-        driverName: 'P. Venkatesh',
-        driverPhone: '+91 94401 23458',
-        latitude: 16.4865,
-        longitude: 80.6130,
-        hospitalName: 'Manipal Hospital Vijayawada',
-        etaMinutes: 18,
-      ),
-      AmbulanceModel(
-        id: 4,
-        registrationNumber: 'AP 16 TE 1084',
-        type: 'ALS (Advanced Life Support)',
-        status: 'AVAILABLE',
-        driverName: 'M. Suresh',
-        driverPhone: '+91 94401 23459',
-        latitude: 16.3070,
-        longitude: 80.4370,
-        hospitalName: 'GGH Guntur',
-        etaMinutes: 15,
-      ),
-    ];
-    await localStore.cacheAmbulances(
-      fallbackList.map((e) => e.toJson()).toList(),
-    );
-    state = state.copyWith(ambulances: fallbackList, isLoading: false);
   }
 
   void selectAmbulance(AmbulanceModel amb) {
     state = state.copyWith(activeAmbulance: amb);
   }
 
-  Future<void> advanceDispatchStatus(
+  Future<bool> advanceDispatchStatus(
     int id,
     String newStatus, {
     String? incidentId,
   }) async {
     try {
-      await apiClient.dio.patch(
+      final response = await apiClient.dio.patch(
         '${ApiEndpoints.ambulances}/$id/status',
         queryParameters: {
           'status': newStatus,
           if (incidentId != null) 'incidentId': incidentId,
         },
       );
-    } catch (_) {}
-
-    final updated = state.ambulances.map((a) {
-      if (a.id == id) {
-        return a.copyWith(status: newStatus, assignedIncidentId: incidentId);
+      if (response.statusCode != 200) {
+        return false;
       }
-      return a;
-    }).toList();
 
-    AmbulanceModel? updatedActive = state.activeAmbulance?.id == id
-        ? state.activeAmbulance!.copyWith(
-            status: newStatus,
-            assignedIncidentId: incidentId,
-          )
-        : state.activeAmbulance;
+      final updated = state.ambulances.map((a) {
+        if (a.id == id) {
+          return a.copyWith(status: newStatus, assignedIncidentId: incidentId);
+        }
+        return a;
+      }).toList();
 
-    state = state.copyWith(
-      ambulances: updated,
-      activeAmbulance: updatedActive,
-      dispatchStatusMessage: 'Ambulance status updated to $newStatus',
-    );
+      AmbulanceModel? updatedActive = state.activeAmbulance?.id == id
+          ? state.activeAmbulance!.copyWith(
+              status: newStatus,
+              assignedIncidentId: incidentId,
+            )
+          : state.activeAmbulance;
+
+      state = state.copyWith(
+        ambulances: updated,
+        activeAmbulance: updatedActive,
+        dispatchStatusMessage: 'Ambulance status updated to $newStatus',
+        errorMessage: null,
+      );
+      return true;
+    } catch (e) {
+      final msg = e is DioException && e.message != null
+          ? e.message!
+          : 'Failed to update ambulance status online.';
+      state = state.copyWith(errorMessage: msg);
+      return false;
+    }
   }
 }
 
 final ambulanceNotifierProvider =
     StateNotifierProvider<AmbulanceNotifier, AmbulanceState>((ref) {
       final apiClient = ref.watch(apiClientProvider);
-      final localStore = ref.watch(localStoreProvider);
-      return AmbulanceNotifier(apiClient: apiClient, localStore: localStore);
+      return AmbulanceNotifier(apiClient: apiClient);
     });

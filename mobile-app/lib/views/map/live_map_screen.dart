@@ -12,14 +12,14 @@ import '../../models/ambulance_model.dart';
 import '../../models/hospital_model.dart';
 import '../../models/responder_model.dart';
 
-class OfflineMapScreen extends ConsumerStatefulWidget {
-  const OfflineMapScreen({super.key});
+class LiveMapScreen extends ConsumerStatefulWidget {
+  const LiveMapScreen({super.key});
 
   @override
-  ConsumerState<OfflineMapScreen> createState() => _OfflineMapScreenState();
+  ConsumerState<LiveMapScreen> createState() => _LiveMapScreenState();
 }
 
-class _OfflineMapScreenState extends ConsumerState<OfflineMapScreen> {
+class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   late final MapController _mapController;
 
   @override
@@ -46,11 +46,11 @@ class _OfflineMapScreenState extends ConsumerState<OfflineMapScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: const [
             Text(
-              'Emergency Resource Map',
+              'Live Emergency Resource Map',
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             Text(
-              'Service: OpenStreetMap (https://www.openstreetmap.org)',
+              'Service: OpenStreetMap Live Tiles (Online Only)',
               style: TextStyle(fontSize: 10, color: Colors.white70),
             ),
           ],
@@ -461,7 +461,7 @@ class _OfflineMapScreenState extends ConsumerState<OfflineMapScreen> {
               ),
             ),
             Text(
-              'Status: ${amb.status} • Stationed: ${amb.hospitalName ?? 'AIIMS Mangalagiri'}',
+              'Status: ${amb.status} • Stationed: ${amb.hospitalName ?? 'Unassigned Base'}',
               style: const TextStyle(fontSize: 12),
             ),
             Text(

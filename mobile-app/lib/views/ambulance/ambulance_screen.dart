@@ -146,7 +146,7 @@ class AmbulanceScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Type: ${amb.type} • Hospital: ${amb.hospitalName ?? 'AIIMS Mangalagiri'}',
+            'Type: ${amb.type} • Hospital: ${amb.hospitalName ?? 'Unassigned Base'}',
             style: const TextStyle(fontSize: 12, color: Colors.black87),
           ),
           Text(
@@ -312,7 +312,7 @@ class AmbulanceScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Stationed at: ${amb.hospitalName ?? 'AIIMS Mangalagiri'} • Status: ${amb.status}',
+              'Stationed at: ${amb.hospitalName ?? 'Unassigned Base'} • Status: ${amb.status}',
               style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
             ),
             Text(

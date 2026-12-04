@@ -202,8 +202,8 @@ public class DataInitializer implements CommandLineRunner {
         resp.setCertificateDetails("CPR Certified (Red Cross), Advanced First Aid");
         resp.setSkills("CPR, Bleeding Control, Defibrillator, Immobilization");
         resp.setIsAvailable(true);
-        resp.setLatitude(16.3520);
-        resp.setLongitude(80.5240);
+        resp.setLatitude(16.3435);
+        resp.setLongitude(80.5243);
         resp.setLastActiveAt(LocalDateTime.now());
         resp = responderRepo.save(resp);
 
@@ -229,8 +229,8 @@ public class DataInitializer implements CommandLineRunner {
         incident.setHospitalAcknowledgement("ACKNOWLEDGED");
         incident.setHospitalPreparationStatus("PREPARATION_STARTED");
         incident.setResponderAcceptanceStatus("ACCEPTED");
-        incident.setLatitude(16.3533);
-        incident.setLongitude(80.5238);
+        incident.setLatitude(16.3435);
+        incident.setLongitude(80.5243);
         incident.setAccuracyMeters(4.5);
         incident.setLocationTimestamp(LocalDateTime.now());
         incident.setDetectionReason("High Impact Fall with Post-Impact Inactivity");
@@ -342,7 +342,7 @@ public class DataInitializer implements CommandLineRunner {
 
         if (ambulanceRepo.count() == 0 && hospitalRepo.count() > 0) {
             Hospital h1 = hospitalRepo.findAll().get(0);
-            ambulanceRepo.save(new Ambulance("AP 16 TE 1081", h1, "ALS", "S. K. Naidu", "+919440123456", "AVAILABLE", 16.3530, 80.5235, "Ventilator, Defibrillator, ECG Monitor, Oxygen"));
+            ambulanceRepo.save(new Ambulance("AP 16 TE 1081", h1, "ALS", "S. K. Naidu", "+919440123456", "AVAILABLE", 16.3435, 80.5243, "Ventilator, Defibrillator, ECG Monitor, Oxygen"));
             ambulanceRepo.save(new Ambulance("AP 16 TE 1082", h1, "BLS", "K. Rama Rao", "+919440123457", "AVAILABLE", 16.4360, 80.5650, "First Aid Kit, Oxygen, Stretcher"));
         }
         if (auditLogRepo.count() == 0) {

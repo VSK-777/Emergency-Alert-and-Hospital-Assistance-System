@@ -1,3 +1,5 @@
+import '../core/constants/vvit_constants.dart';
+
 class ResponderModel {
   final int id;
   final String fullName;
@@ -17,10 +19,10 @@ class ResponderModel {
     required this.fullName,
     required this.phoneNumber,
     required this.email,
-    this.organization = 'NSS - National Service Scheme',
+    this.organization = 'Community Volunteer',
     this.verificationStatus = 'VERIFIED',
     this.isAvailable = true,
-    this.skills = const ['CPR Certified', 'First Aid Responder', 'Triage'],
+    this.skills = const [],
     required this.latitude,
     required this.longitude,
     this.distanceKm,
@@ -35,14 +37,24 @@ class ResponderModel {
       fullName: json['fullName'] ?? json['name'] ?? '',
       phoneNumber: json['phoneNumber'] ?? json['phone'] ?? '',
       email: json['email'] ?? '',
-      organization: json['organization'] ?? 'Community Good Samaritan',
+      organization: json['organization'] ?? 'Community Volunteer',
       verificationStatus: json['verificationStatus'] ?? 'VERIFIED',
       isAvailable: json['isAvailable'] ?? json['available'] ?? true,
       skills:
-          (json['skills'] as List?)?.map((e) => e.toString()).toList() ??
-          ['CPR Certified', 'Basic Life Support'],
-      latitude: (json['latitude'] as num?)?.toDouble() ?? 16.3533,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? 80.5238,
+          (json['skills'] is List
+              ? (json['skills'] as List).map((e) => e.toString()).toList()
+              : (json['skills'] is String && (json['skills'] as String).isNotEmpty
+                  ? (json['skills'] as String)
+                        .split(',')
+                        .map((e) => e.trim())
+                        .toList()
+                  : const <String>[])),
+      latitude:
+          (json['latitude'] as num?)?.toDouble() ??
+          VvitConstants.campusLatitude,
+      longitude:
+          (json['longitude'] as num?)?.toDouble() ??
+          VvitConstants.campusLongitude,
       distanceKm: (json['distanceKm'] as num?)?.toDouble(),
       activeIncidentId: json['activeIncidentId']?.toString(),
     );

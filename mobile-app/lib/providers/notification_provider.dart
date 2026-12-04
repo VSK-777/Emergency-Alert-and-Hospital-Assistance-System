@@ -1,97 +1,83 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../core/storage/local_store.dart';
+import '../core/constants/api_endpoints.dart';
+import '../core/network/api_client.dart';
 import '../models/notification_model.dart';
 import 'auth_provider.dart';
 
 class NotificationState {
+  final bool isLoading;
   final List<NotificationModel> notifications;
   final int unreadCount;
+  final String? errorMessage;
 
-  NotificationState({this.notifications = const [], this.unreadCount = 0});
+  NotificationState({
+    this.isLoading = false,
+    this.notifications = const [],
+    this.unreadCount = 0,
+    this.errorMessage,
+  });
 
   NotificationState copyWith({
+    bool? isLoading,
     List<NotificationModel>? notifications,
     int? unreadCount,
+    String? errorMessage,
   }) {
     return NotificationState(
+      isLoading: isLoading ?? this.isLoading,
       notifications: notifications ?? this.notifications,
       unreadCount: unreadCount ?? this.unreadCount,
+      errorMessage: errorMessage,
     );
   }
 }
 
 class NotificationNotifier extends StateNotifier<NotificationState> {
-  final LocalStore localStore;
+  final ApiClient apiClient;
 
-  NotificationNotifier({required this.localStore})
-    : super(NotificationState()) {
-    loadNotifications();
-  }
+  NotificationNotifier({required this.apiClient}) : super(NotificationState());
 
-  Future<void> loadNotifications() async {
-    final cached = await localStore.getCachedNotifications();
-    if (cached.isNotEmpty) {
-      final list = cached.map((e) => NotificationModel.fromJson(e)).toList();
-      list.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-      state = NotificationState(
-        notifications: list,
-        unreadCount: list.where((n) => !n.isRead).length,
+  Future<void> loadIncidentNotifications(String incidentId) async {
+    if (incidentId.isEmpty) return;
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    try {
+      final response = await apiClient.dio.get(
+        ApiEndpoints.notificationsByIncident(incidentId),
       );
-      return;
+      if (response.statusCode == 200 && response.data is List) {
+        final list = (response.data as List)
+            .map((e) => NotificationModel.fromJson(e))
+            .toList();
+        list.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+        state = state.copyWith(
+          isLoading: false,
+          notifications: list,
+          unreadCount: list.where((n) => !n.isRead).length,
+          errorMessage: null,
+        );
+        return;
+      }
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Unable to fetch incident notifications.',
+      );
+    } catch (_) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Notifications require an active online connection.',
+      );
     }
-
-    // Default seeded notifications
-    final initialList = [
-      NotificationModel(
-        id: 'notif-1',
-        title: 'ESP32 Hardware Triage Online',
-        message:
-            'CSP-Triage-V1 connected. MPU6050 fall detection and MAX30102 vitals streaming active.',
-        type: 'EMERGENCY_ALERT',
-        timestamp: DateTime.now().subtract(const Duration(minutes: 5)),
-        isRead: false,
-      ),
-      NotificationModel(
-        id: 'notif-2',
-        title: 'Trauma Care Network Ready',
-        message:
-            'AIIMS Mangalagiri & Manipal Hospitals registered in your immediate coverage radius.',
-        type: 'HOSPITAL_ALERT',
-        timestamp: DateTime.now().subtract(const Duration(hours: 1)),
-        isRead: false,
-      ),
-      NotificationModel(
-        id: 'notif-3',
-        title: 'Offline Emergency Cache Synced',
-        message:
-            'First aid protocols and local map coordinates saved to secure on-device storage.',
-        type: 'SYNC_STATUS',
-        timestamp: DateTime.now().subtract(const Duration(hours: 3)),
-        isRead: true,
-      ),
-    ];
-
-    await localStore.cacheNotifications(
-      initialList.map((e) => e.toJson()).toList(),
-    );
-    state = NotificationState(
-      notifications: initialList,
-      unreadCount: initialList.where((n) => !n.isRead).length,
-    );
   }
 
-  Future<void> addNotification(NotificationModel notif) async {
+  void addNotification(NotificationModel notif) {
     final updated = [notif, ...state.notifications];
-    await localStore.cacheNotifications(
-      updated.map((e) => e.toJson()).toList(),
-    );
-    state = NotificationState(
+    state = state.copyWith(
       notifications: updated,
       unreadCount: updated.where((n) => !n.isRead).length,
     );
   }
 
-  Future<void> markAsRead(String id) async {
+  void markAsRead(String id) {
     final updated = state.notifications.map((n) {
       if (n.id == id) {
         return n.copyWith(isRead: true);
@@ -99,28 +85,22 @@ class NotificationNotifier extends StateNotifier<NotificationState> {
       return n;
     }).toList();
 
-    await localStore.cacheNotifications(
-      updated.map((e) => e.toJson()).toList(),
-    );
-    state = NotificationState(
+    state = state.copyWith(
       notifications: updated,
       unreadCount: updated.where((n) => !n.isRead).length,
     );
   }
 
-  Future<void> markAllAsRead() async {
+  void markAllAsRead() {
     final updated = state.notifications
         .map((n) => n.copyWith(isRead: true))
         .toList();
-    await localStore.cacheNotifications(
-      updated.map((e) => e.toJson()).toList(),
-    );
-    state = NotificationState(notifications: updated, unreadCount: 0);
+    state = state.copyWith(notifications: updated, unreadCount: 0);
   }
 }
 
 final notificationNotifierProvider =
     StateNotifierProvider<NotificationNotifier, NotificationState>((ref) {
-      final localStore = ref.watch(localStoreProvider);
-      return NotificationNotifier(localStore: localStore);
+      final apiClient = ref.watch(apiClientProvider);
+      return NotificationNotifier(apiClient: apiClient);
     });

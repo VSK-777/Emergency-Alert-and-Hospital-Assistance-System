@@ -10,15 +10,18 @@ class ApiEndpoints {
     return liveBackendUrl;
   }
 
-  // Authentication
+  // Authentication & User Profile
   static String get authLogin => '$baseUrl/auth/login';
   static String get authRegister => '$baseUrl/auth/register';
   static String get authMe => '$baseUrl/auth/me';
+  static String get usersProfile => '$baseUrl/users/profile';
 
   // Emergencies
   static String get emergencies => '$baseUrl/emergencies';
   static String get activeEmergencies => '$baseUrl/emergencies/active';
   static String get emergencyStream => '$baseUrl/emergencies/stream';
+  static String get emergenciesStreamTicket =>
+      '$baseUrl/emergencies/stream-ticket';
   static String emergencyById(String id) => '$baseUrl/emergencies/$id';
   static String emergencyStatus(String id) => '$baseUrl/emergencies/$id/status';
   static String emergencyCancel(String id) => '$baseUrl/emergencies/$id/cancel';

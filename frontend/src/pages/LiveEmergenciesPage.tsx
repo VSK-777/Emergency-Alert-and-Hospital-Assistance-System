@@ -173,10 +173,11 @@ export const LiveEmergenciesPage: React.FC = () => {
                     </td>
                     <td className="py-3.5">
                       <p className="font-semibold text-slate-900 dark:text-white">
-                        {incident.patientName || 'Sai Krishna VSK'}
+                        {incident.patientName || 'Unidentified Patient'}
                       </p>
                       <p className="text-[10px] text-slate-500">
-                        {incident.bloodGroup || 'O+'} · {incident.patientPhone || '+91 98765 43210'}
+                        {incident.bloodGroup || 'Unknown Blood Group'}
+                        {incident.patientPhone ? ` · ${incident.patientPhone}` : ''}
                       </p>
                     </td>
                     <td className="py-3.5 max-w-[220px]">
@@ -191,7 +192,7 @@ export const LiveEmergenciesPage: React.FC = () => {
                       )}
                     </td>
                     <td className="py-3.5 text-blue-600 dark:text-sky-400 font-semibold">
-                      {incident.assignedHospitalName || 'AIIMS Mangalagiri'}
+                      {incident.assignedHospitalName || 'Pending Assignment'}
                     </td>
                     <td className="py-3.5">
                       <Badge status={incident.status} />

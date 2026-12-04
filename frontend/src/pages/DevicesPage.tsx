@@ -448,9 +448,9 @@ export const DevicesPage: React.FC = () => {
                 <div>
                   <span className="text-[11px] text-slate-400">Assigned Patient:</span>
                   <p className="font-semibold text-slate-800 dark:text-slate-200">
-                    {device.userName || 'Sai Krishna VSK'}
+                    {device.userName || 'Unassigned Patient'}
                   </p>
-                  <p className="text-[10px] text-slate-400 truncate">{device.userEmail || 'patient.vsk@vvit.net'}</p>
+                  <p className="text-[10px] text-slate-400 truncate">{device.userEmail || 'Unregistered'}</p>
                 </div>
                 <div>
                   <span className="text-[11px] text-slate-400">Sensors Mounted:</span>

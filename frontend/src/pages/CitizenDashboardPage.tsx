@@ -26,58 +26,9 @@ import { useAuthStore } from '../store/authStore';
 import type { EmergencyIncident, Hospital, EmergencyContact, HardwareDevice } from '../types';
 import { Badge } from '../components/common/Badge';
 import { LiveEmergencyMap, OSM_TEST_LOCATION } from '../components/map/LiveEmergencyMap';
+import { VVIT_NEARBY_HOSPITALS } from '../config/vvitLocation';
 
-// Verified Regional Partner Hospitals (VVIT Nambur, Guntur & Mangalagiri Emergency Corridor)
-export const DEFAULT_REGIONAL_HOSPITALS: Hospital[] = [
-  {
-    id: 1,
-    name: 'AIIMS Mangalagiri',
-    address: 'All India Institute Of Medical Sciences (AIIMS) Road, Mangalagiri, Guntur District, AP 522503',
-    latitude: 16.446245,
-    longitude: 80.580132,
-    phoneNumber: '+918645280000',
-    emergencyCapacity: 50,
-    availableIcus: 15,
-    availableAmbulances: 6,
-    isActive: true,
-  },
-  {
-    id: 2,
-    name: 'Manipal Hospital Vijayawada',
-    address: 'Service Road, Near Varadhi, Tadepalle, Guntur District, AP 522501',
-    latitude: 16.484436,
-    longitude: 80.616980,
-    phoneNumber: '+918662499999',
-    emergencyCapacity: 35,
-    availableIcus: 8,
-    availableAmbulances: 4,
-    isActive: true,
-  },
-  {
-    id: 3,
-    name: 'Government General Hospital (GGH) Guntur',
-    address: 'Station Road, Sambasiva Pet / Arundelpet, Guntur, AP 522001',
-    latitude: 16.299558,
-    longitude: 80.443772,
-    phoneNumber: '+918632220000',
-    emergencyCapacity: 60,
-    availableIcus: 20,
-    availableAmbulances: 8,
-    isActive: true,
-  },
-  {
-    id: 4,
-    name: 'NRI General Hospital & Medical College',
-    address: 'Mangalagiri Main Road, Chinakakani, AP 522503',
-    latitude: 16.415035,
-    longitude: 80.557396,
-    phoneNumber: '+918645230101',
-    emergencyCapacity: 40,
-    availableIcus: 10,
-    availableAmbulances: 5,
-    isActive: true,
-  },
-];
+export const DEFAULT_REGIONAL_HOSPITALS: Hospital[] = VVIT_NEARBY_HOSPITALS;
 
 export const CitizenDashboardPage: React.FC = () => {
   const { user } = useAuthStore();
@@ -121,14 +72,10 @@ export const CitizenDashboardPage: React.FC = () => {
       // 2. Nearby Hospitals from Live Backend (calculated with live GPS)
       try {
         const nearbyHosp = await hospitalApi.getHospitals(userLocation.lat, userLocation.lng);
-        if (nearbyHosp && nearbyHosp.length > 0) {
-          setHospitals(nearbyHosp.slice(0, 4));
-        } else {
-          setHospitals(DEFAULT_REGIONAL_HOSPITALS);
-        }
+        setHospitals(nearbyHosp ? nearbyHosp.slice(0, 4) : []);
       } catch (err) {
-        console.warn('Backend hospital query failed, falling back to cached emergency directory:', err);
-        setHospitals(DEFAULT_REGIONAL_HOSPITALS);
+        console.warn('Backend hospital query failed, falling back to VVIT regional emergency directory:', err);
+        setHospitals(VVIT_NEARBY_HOSPITALS);
       } finally {
         setIsLoadingHospitals(false);
       }
@@ -309,7 +256,7 @@ export const CitizenDashboardPage: React.FC = () => {
               <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <span className="text-slate-400 block text-[10px] uppercase font-bold">Receiving Hospital</span>
                 <span className="font-bold text-blue-600 dark:text-sky-400 block truncate">
-                  {activeEmergency.assignedHospitalName || 'AIIMS Mangalagiri'}
+                  {activeEmergency.assignedHospitalName || 'Pending Assignment'}
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
@@ -321,7 +268,7 @@ export const CitizenDashboardPage: React.FC = () => {
               <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 <span className="text-slate-400 block text-[10px] uppercase font-bold">First Responder</span>
                 <span className="font-bold text-emerald-600 dark:text-emerald-400 block truncate">
-                  {activeEmergency.assignedResponderName || 'Dispatched Standby'}
+                  {activeEmergency.assignedResponderName || 'Awaiting Responder'}
                 </span>
               </div>
             </div>

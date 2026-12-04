@@ -9,42 +9,13 @@ final contactsProvider = FutureProvider<List<EmergencyContactModel>>((
   ref,
 ) async {
   final apiClient = ref.watch(apiClientProvider);
-  final localStore = ref.watch(localStoreProvider);
-
-  try {
-    final response = await apiClient.dio.get(ApiEndpoints.emergencyContacts);
-    if (response.statusCode == 200) {
-      final List list = response.data;
-      final contacts = list
-          .map((e) => EmergencyContactModel.fromJson(e))
-          .toList();
-      await localStore.cacheContacts(list.cast<Map<String, dynamic>>());
-      return contacts;
-    }
-  } catch (_) {
-    final cached = await localStore.getCachedContacts();
-    if (cached.isNotEmpty) {
-      return cached.map((e) => EmergencyContactModel.fromJson(e)).toList();
-    }
+  final response = await apiClient.dio.get(ApiEndpoints.emergencyContacts);
+  if (response.statusCode == 200 && response.data is List) {
+    return (response.data as List)
+        .map((e) => EmergencyContactModel.fromJson(e))
+        .toList();
   }
-
-  // Pre-seeded fallback contacts
-  return [
-    EmergencyContactModel(
-      id: 1,
-      name: 'Bhargav T (Guardian)',
-      relationship: 'Brother',
-      phoneNumber: '+919876543220',
-      isPrimary: true,
-    ),
-    EmergencyContactModel(
-      id: 2,
-      name: 'Teja Y (Emergency Contact)',
-      relationship: 'Friend',
-      phoneNumber: '+919876543221',
-      isPrimary: false,
-    ),
-  ];
+  throw Exception('Unable to load emergency contacts from server.');
 });
 
 class ContactsScreen extends ConsumerWidget {
@@ -106,8 +77,18 @@ class ContactsScreen extends ConsumerWidget {
                     },
                   );
                   ref.invalidate(contactsProvider);
-                } catch (_) {}
-                if (context.mounted) Navigator.pop(ctx);
+                  if (context.mounted) Navigator.pop(ctx);
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Failed to save contact online: $e',
+                        ),
+                      ),
+                    );
+                  }
+                }
               },
               child: const Text('Save Contact'),
             ),

@@ -1,8 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { MapContainer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import {
+  tileLayerOffline,
+  downloadTile,
+  saveTile,
+  hasTile,
+  getStorageLength,
+  truncate,
+  type TileLayerOffline,
+  type TileInfo,
+} from 'leaflet.offline';
 import type { EmergencyIncident, Hospital, Ambulance, Responder } from '../../types';
 import { useEmergencyStore } from '../../store/emergencyStore';
+import { VVIT_CAMPUS } from '../../config/vvitLocation';
 import {
   AlertCircle,
   Building2,
@@ -11,14 +22,15 @@ import {
   Layers,
   Navigation,
   Crosshair,
+  Download,
+  Trash2,
+  Wifi,
+  WifiOff,
+  HardDrive,
 } from 'lucide-react';
 
-// OpenStreetMap Initial Testing Coordinates (VVIT Guntur Region)
-export const OSM_TEST_LOCATION = {
-  lat: 16.428877,
-  lng: 80.575570,
-  zoom: 15,
-};
+// Primary Anchor Coordinates (VVIT Campus, Nambur, Guntur District)
+export const OSM_TEST_LOCATION = VVIT_CAMPUS;
 
 // OpenStreetMap Standard Tile Layer Endpoint
 // Validates that any configured URL contains proper OpenStreetMap {z}, {x}, and {y} coordinate placeholders.
@@ -139,6 +151,92 @@ const MapRecenter: React.FC<{ center: [number, number]; zoom?: number }> = ({ ce
   return null;
 };
 
+// Clean adaptive coordinate grid canvas rendered behind OSM tiles so uncached offline tiles
+// display a legible cartographic grid instead of broken image icons.
+const createOfflineGridLayer = (): L.GridLayer => {
+  const OfflineGrid = L.GridLayer.extend({
+    createTile(coords: L.Coords) {
+      const tile = document.createElement('canvas');
+      const size = this.getTileSize();
+      tile.width = size.x;
+      tile.height = size.y;
+      const ctx = tile.getContext('2d');
+      if (!ctx) return tile;
+
+      const isDark = document.documentElement.classList.contains('dark');
+      ctx.fillStyle = isDark ? '#0f172a' : '#f1f5f9';
+      ctx.fillRect(0, 0, size.x, size.y);
+
+      ctx.strokeStyle = isDark ? 'rgba(51, 65, 85, 0.55)' : 'rgba(203, 213, 225, 0.75)';
+      ctx.lineWidth = 1;
+      for (let i = 64; i < size.x; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i, size.y);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(size.x, i);
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = isDark ? 'rgba(71, 85, 105, 0.9)' : 'rgba(148, 163, 184, 0.85)';
+      ctx.strokeRect(0, 0, size.x, size.y);
+
+      ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.55)' : 'rgba(100, 116, 139, 0.65)';
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(`Z${coords.z} • ${coords.x},${coords.y}`, 10, 18);
+      ctx.fillText('OFFLINE VECTOR GRID', 10, size.y - 12);
+
+      return tile;
+    },
+  });
+
+  return new (OfflineGrid as unknown as new (options?: L.GridLayerOptions) => L.GridLayer)({
+    zIndex: 1,
+    maxZoom: 19,
+    minZoom: 2,
+  });
+};
+
+// Leaflet.offline IndexedDB-backed OSM tile layer + vector fallback grid
+const OfflineOsmTileLayer: React.FC<{
+  url: string;
+  onReady: (map: L.Map, layer: TileLayerOffline) => void;
+}> = ({ url, onReady }) => {
+  const map = useMap();
+
+  useEffect(() => {
+    const gridLayer = createOfflineGridLayer();
+    gridLayer.addTo(map);
+
+    const offlineLayer = tileLayerOffline(url, {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      maxZoom: 19,
+      minZoom: 2,
+      zIndex: 2,
+      crossOrigin: true,
+    });
+
+    offlineLayer.on('tileerror', (evt: L.TileErrorEvent) => {
+      if (evt.tile) {
+        evt.tile.classList.add('leaflet-tile-error');
+      }
+    });
+
+    offlineLayer.addTo(map);
+    onReady(map, offlineLayer);
+
+    return () => {
+      map.removeLayer(offlineLayer);
+      map.removeLayer(gridLayer);
+    };
+  }, [map, url, onReady]);
+
+  return null;
+};
+
 export interface LiveEmergencyMapProps {
   incidents: EmergencyIncident[];
   hospitals?: Hospital[];
@@ -171,11 +269,135 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
   const [showResponders, setShowResponders] = useState(true);
   const [liveUserLocation, setLiveUserLocation] = useState<{ lat: number; lng: number } | null>(userLocation);
   const [isLocating, setIsLocating] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [cachedTileCount, setCachedTileCount] = useState<number>(0);
+  const [isCachingTiles, setIsCachingTiles] = useState<boolean>(false);
+  const [cacheProgress, setCacheProgress] = useState<{ done: number; total: number } | null>(null);
+  const [cacheStatusMessage, setCacheStatusMessage] = useState<string | null>(null);
+
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<TileLayerOffline | null>(null);
+
   const [mapCenter, setMapCenter] = useState<[number, number]>(
     initialCenter ||
       (userLocation ? [userLocation.lat, userLocation.lng] : [OSM_TEST_LOCATION.lat, OSM_TEST_LOCATION.lng])
   );
   const { setSelectedIncident } = useEmergencyStore();
+
+  const refreshCachedCount = useCallback(async () => {
+    try {
+      const count = await getStorageLength();
+      setCachedTileCount(count);
+    } catch {
+      // IndexedDB unavailable in restricted environments
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshCachedCount();
+
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [refreshCachedCount]);
+
+  const handleTileLayerReady = useCallback(
+    (map: L.Map, layer: TileLayerOffline) => {
+      mapRef.current = map;
+      tileLayerRef.current = layer;
+      refreshCachedCount();
+    },
+    [refreshCachedCount]
+  );
+
+  // Cache visible area tiles (+1 / -1 zoom levels around VVIT / current viewport) into IndexedDB
+  const handleCacheOfflineMap = async () => {
+    const map = mapRef.current;
+    const layer = tileLayerRef.current;
+    if (!map || !layer || isCachingTiles) return;
+    if (!isOnline) {
+      setCacheStatusMessage('Connect online first to download map tiles.');
+      return;
+    }
+
+    setIsCachingTiles(true);
+    setCacheStatusMessage(null);
+
+    try {
+      const boundsLatLng = map.getBounds();
+      const baseZoom = Math.max(12, Math.min(16, Math.round(map.getZoom())));
+      const zoomLevels = Array.from(
+        new Set([Math.max(12, baseZoom - 1), baseZoom, Math.min(15, baseZoom + 1)])
+      );
+
+      const tileMap = new Map<string, TileInfo>();
+      for (const z of zoomLevels) {
+        const nw = map.project(boundsLatLng.getNorthWest(), z);
+        const se = map.project(boundsLatLng.getSouthEast(), z);
+        const pixelBounds = L.bounds(nw, se);
+        const urls = layer.getTileUrls(pixelBounds, z);
+        for (const info of urls) {
+          if (!tileMap.has(info.key)) {
+            tileMap.set(info.key, info);
+          }
+          if (tileMap.size >= 90) break;
+        }
+        if (tileMap.size >= 90) break;
+      }
+
+      const tiles = Array.from(tileMap.values());
+      setCacheProgress({ done: 0, total: tiles.length });
+
+      let completed = 0;
+      const concurrency = 4;
+      for (let i = 0; i < tiles.length; i += concurrency) {
+        const batch = tiles.slice(i, i + concurrency);
+        await Promise.all(
+          batch.map(async (tileInfo) => {
+            try {
+              const alreadySaved = await hasTile(tileInfo.key);
+              if (!alreadySaved) {
+                const blob = await downloadTile(tileInfo.url);
+                await saveTile(tileInfo, blob);
+              }
+            } catch {
+              // Skip transient individual tile failures cleanly
+            } finally {
+              completed += 1;
+              setCacheProgress({ done: completed, total: tiles.length });
+            }
+          })
+        );
+      }
+
+      await refreshCachedCount();
+      setCacheStatusMessage(`Saved ${tiles.length} area tiles offline`);
+    } catch {
+      setCacheStatusMessage('Could not cache map tiles');
+    } finally {
+      setIsCachingTiles(false);
+      setTimeout(() => setCacheStatusMessage(null), 3500);
+    }
+  };
+
+  const handleClearOfflineCache = async () => {
+    try {
+      await truncate();
+      setCachedTileCount(0);
+      setCacheProgress(null);
+      setCacheStatusMessage('Offline map cache cleared');
+      setTimeout(() => setCacheStatusMessage(null), 2500);
+    } catch {
+      setCacheStatusMessage('Unable to clear cache');
+    }
+  };
 
   // Synchronize incoming userLocation prop
   useEffect(() => {
@@ -185,10 +407,12 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     }
   }, [userLocation]);
 
-  // Request browser GPS on user demand with graceful fallback
+  // Request browser GPS on user demand with VVIT Nambur anchor fallback
   const handleLocateMe = () => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser. Using test coordinates.');
+      const fallback = { lat: VVIT_CAMPUS.lat, lng: VVIT_CAMPUS.lng };
+      setLiveUserLocation(fallback);
+      setMapCenter([fallback.lat, fallback.lng]);
       return;
     }
 
@@ -203,8 +427,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
       (error) => {
         setIsLocating(false);
         console.warn('GPS location retrieval error or denied:', error.message);
-        // Graceful fallback to initial testing coordinates
-        const fallback = { lat: OSM_TEST_LOCATION.lat, lng: OSM_TEST_LOCATION.lng };
+        const fallback = { lat: VVIT_CAMPUS.lat, lng: VVIT_CAMPUS.lng };
         setLiveUserLocation(fallback);
         setMapCenter([fallback.lat, fallback.lng]);
       },
@@ -216,6 +439,54 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 transition-colors w-full">
       {/* Map Control and Action Bar */}
       <div className="absolute top-3 right-3 z-[1000] flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-1.5 backdrop-blur-md text-xs shadow-md max-w-[calc(100%-24px)]">
+        {/* Online / Offline Tile Status Indicator */}
+        <span
+          className={`flex items-center gap-1 rounded-lg px-2 py-1 font-semibold border ${
+            isOnline
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+              : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+          }`}
+          title={
+            isOnline
+              ? `Connected (${cachedTileCount} tiles cached offline)`
+              : `Offline Mode active — serving ${cachedTileCount} IndexedDB tiles & fallback vector grid`
+          }
+        >
+          {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+          <span className="hidden md:inline">{isOnline ? 'Online' : 'Offline Map'}</span>
+          {cachedTileCount > 0 && (
+            <span className="text-[10px] opacity-80 flex items-center gap-0.5 ml-0.5">
+              <HardDrive className="h-2.5 w-2.5" />
+              {cachedTileCount}
+            </span>
+          )}
+        </span>
+
+        {/* Download Visible Map Area for Offline Use */}
+        <button
+          type="button"
+          onClick={handleCacheOfflineMap}
+          disabled={isCachingTiles || !isOnline}
+          className="flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 disabled:opacity-50 transition-all"
+          title="Download and store visible VVIT / regional map tiles into browser IndexedDB for offline use"
+        >
+          <Download className={`h-3 w-3 ${isCachingTiles ? 'animate-bounce' : ''}`} />
+          {isCachingTiles && cacheProgress
+            ? `Caching ${cacheProgress.done}/${cacheProgress.total}`
+            : 'Cache Offline'}
+        </button>
+
+        {cachedTileCount > 0 && !isCachingTiles && (
+          <button
+            type="button"
+            onClick={handleClearOfflineCache}
+            className="flex items-center gap-1 rounded-lg px-2 py-1 font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400 transition-all"
+            title="Clear stored offline map tiles from IndexedDB"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        )}
+
         {/* Locate Me GPS Button */}
         <button
           type="button"
@@ -279,6 +550,14 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
         )}
       </div>
 
+      {/* Offline Cache Notification / Offline Mode Banner */}
+      {(cacheStatusMessage || !isOnline) && (
+        <div className="absolute bottom-3 left-3 z-[1000] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 shadow-sm backdrop-blur-md">
+          {cacheStatusMessage ||
+            `Offline Map Active (${cachedTileCount} cached tiles + vector grid around VVIT Nambur)`}
+        </div>
+      )}
+
       {/* Interactive Map Container */}
       <div style={{ height }} className="w-full">
         <MapContainer
@@ -294,13 +573,8 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
           <MapResizer />
           <MapRecenter center={mapCenter} zoom={initialZoom} />
 
-          {/* Standard OpenStreetMap Tile Layer */}
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url={OSM_TILE_ENDPOINT}
-            maxZoom={19}
-            minZoom={2}
-          />
+          {/* IndexedDB Offline Tile Layer + Offline Vector Coordinate Grid Fallback */}
+          <OfflineOsmTileLayer url={OSM_TILE_ENDPOINT} onReady={handleTileLayerReady} />
 
           {/* Current User GPS Location Marker */}
           {liveUserLocation && (
@@ -326,7 +600,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                   <div className="p-1.5 space-y-1 text-xs">
                     <h4 className="font-bold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
                       <Navigation className="h-3.5 w-3.5" />
-                      Your Current Location (GPS)
+                      Your Current Location
                     </h4>
                     <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
                       Latitude: {liveUserLocation.lat.toFixed(6)}
@@ -334,7 +608,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                       Longitude: {liveUserLocation.lng.toFixed(6)}
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      OpenStreetMap Testing Anchor (VVIT Campus)
+                      {VVIT_CAMPUS.shortName} Regional Anchor
                     </p>
                   </div>
                 </Popup>

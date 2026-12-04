@@ -104,6 +104,10 @@
   visibility: visible !important;
 }
 
+.leaflet-container img.leaflet-tile-error {
+  opacity: 0 !important;
+}
+
 /* Stacking order: Keep tile layer cleanly below markers, vectors, and popups */
 .leaflet-pane.leaflet-tile-pane {
   z-index: 200;

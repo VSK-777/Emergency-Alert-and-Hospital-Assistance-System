@@ -62,19 +62,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   void _showEditProfileDialog(BuildContext context, UserModel user) {
     final bloodGroupController = TextEditingController(
-      text: user.bloodGroup ?? 'O+',
+      text: user.bloodGroup ?? '',
     );
     final allergiesController = TextEditingController(
-      text: user.allergies ?? 'None',
+      text: user.allergies ?? '',
     );
     final conditionsController = TextEditingController(
-      text: user.medicalConditions ?? 'None',
+      text: user.medicalConditions ?? '',
     );
     final contactNameController = TextEditingController(
-      text: user.emergencyContactName ?? 'Bhargav T (Brother)',
+      text: user.emergencyContactName ?? '',
     );
     final contactPhoneController = TextEditingController(
-      text: user.emergencyContactPhone ?? '+91 98765 43220',
+      text: user.emergencyContactPhone ?? '',
     );
 
     showDialog(
@@ -133,7 +133,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               final updated = user.copyWith(
                 bloodGroup: bloodGroupController.text.trim(),
                 allergies: allergiesController.text.trim(),
@@ -141,12 +141,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 emergencyContactName: contactNameController.text.trim(),
                 emergencyContactPhone: contactPhoneController.text.trim(),
               );
-              ref.read(authNotifierProvider.notifier).updateProfile(updated);
+              final ok = await ref
+                  .read(authNotifierProvider.notifier)
+                  .updateProfile(updated);
+              if (!context.mounted) return;
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
+                SnackBar(
                   content: Text(
-                    'Medical ID Profile updated and cached locally.',
+                    ok
+                        ? 'Medical ID Profile updated online.'
+                        : 'Failed to update Medical ID online.',
                   ),
                 ),
               );
@@ -199,14 +204,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    user?.fullName ?? 'Sai Krishna VSK',
+                    user?.fullName ?? 'Authenticated User',
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   Text(
-                    user?.email ?? 'patient.vsk@vvit.net',
+                    user?.email ?? '',
                     style: const TextStyle(
                       color: AppTheme.textSecondaryLight,
                       fontSize: 13,
@@ -255,35 +260,38 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   children: [
                     _buildMedicalRow(
                       'Blood Group',
-                      user?.bloodGroup ?? 'O+',
+                      user?.bloodGroup ?? 'Not recorded',
                       Icons.bloodtype,
                       Colors.red,
                     ),
                     const Divider(),
                     _buildMedicalRow(
                       'Registered Phone',
-                      user?.phoneNumber ?? '+91 98765 43210',
+                      user?.phoneNumber ?? 'Phone unlisted',
                       Icons.phone,
                       AppTheme.trustBlue,
                     ),
                     const Divider(),
                     _buildMedicalRow(
                       'Known Allergies',
-                      user?.allergies ?? 'Penicillin',
+                      user?.allergies ?? 'None recorded',
                       Icons.warning_amber,
                       Colors.orange,
                     ),
                     const Divider(),
                     _buildMedicalRow(
                       'Medical Conditions',
-                      user?.medicalConditions ?? 'Asthma (Mild)',
+                      user?.medicalConditions ?? 'None recorded',
                       Icons.medical_information,
                       Colors.teal,
                     ),
                     const Divider(),
                     _buildMedicalRow(
                       'Emergency Contact',
-                      '${user?.emergencyContactName ?? 'Bhargav T (Brother)'} (${user?.emergencyContactPhone ?? '+91 98765 43220'})',
+                      (user?.emergencyContactName != null &&
+                              user!.emergencyContactName!.isNotEmpty)
+                          ? '${user.emergencyContactName}${user.emergencyContactPhone != null ? ' (${user.emergencyContactPhone})' : ''}'
+                          : 'Manage under Emergency Contacts',
                       Icons.contact_phone,
                       Colors.purple,
                     ),

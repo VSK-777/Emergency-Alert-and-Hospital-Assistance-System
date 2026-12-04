@@ -1,7 +1,7 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
-import '../core/storage/local_store.dart';
 import '../models/medical_expense_model.dart';
 import 'auth_provider.dart';
 
@@ -35,9 +35,8 @@ class ExpenseState {
 
 class ExpenseNotifier extends StateNotifier<ExpenseState> {
   final ApiClient apiClient;
-  final LocalStore localStore;
 
-  ExpenseNotifier({required this.apiClient, required this.localStore})
+  ExpenseNotifier({required this.apiClient})
     : super(ExpenseState(isLoading: true)) {
     loadExpenses();
   }
@@ -45,78 +44,30 @@ class ExpenseNotifier extends StateNotifier<ExpenseState> {
   Future<void> loadExpenses() async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      final response = await apiClient.dio.get(ApiEndpoints.expenses);
+      final response = await apiClient.dio.get(ApiEndpoints.myExpenses);
       if (response.statusCode == 200 && response.data is List) {
         final list = (response.data as List)
             .map((e) => MedicalExpenseModel.fromJson(e))
             .toList();
-        await localStore.cacheExpenses(
-          list.map((e) => e.toJson()).toList().cast<Map<String, dynamic>>(),
-        );
-        double sum = list.fold(0.0, (acc, item) => acc + item.amount);
+        final double sum = list.fold(0.0, (acc, item) => acc + item.amount);
         state = state.copyWith(
           expenses: list,
           totalExpenditure: sum,
           isLoading: false,
+          errorMessage: null,
         );
         return;
       }
-    } catch (_) {
-      final cached = await localStore.getCachedExpenses();
-      if (cached.isNotEmpty) {
-        final list = cached
-            .map((e) => MedicalExpenseModel.fromJson(e))
-            .toList();
-        double sum = list.fold(0.0, (acc, item) => acc + item.amount);
-        state = state.copyWith(
-          expenses: list,
-          totalExpenditure: sum,
-          isLoading: false,
-        );
-        return;
-      }
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Unexpected server response loading expenses.',
+      );
+    } catch (e) {
+      final msg = e is DioException && e.message != null
+          ? e.message!
+          : 'Unable to load expenses. Active internet connection required.';
+      state = state.copyWith(isLoading: false, errorMessage: msg);
     }
-
-    // Default seeded fallback expenses
-    final List<MedicalExpenseModel> initialList = [
-      MedicalExpenseModel(
-        id: 1,
-        incidentId: 'inc-001',
-        category: 'AMBULANCE',
-        description: 'Emergency Rapid Response Ambulance Transit to AIIMS',
-        amount: 1200.0,
-        status: 'VERIFIED',
-        createdAt: DateTime.now().subtract(const Duration(days: 1)),
-      ),
-      MedicalExpenseModel(
-        id: 2,
-        incidentId: 'inc-001',
-        category: 'HOSPITAL',
-        description: 'Emergency Room Triage & Trauma Bed Admission Fee',
-        amount: 3500.0,
-        status: 'PAID',
-        createdAt: DateTime.now().subtract(const Duration(days: 1)),
-      ),
-      MedicalExpenseModel(
-        id: 3,
-        incidentId: 'inc-001',
-        category: 'DIAGNOSTICS',
-        description: 'Stat Cervical Spine X-Ray & Trauma Panel Blood Test',
-        amount: 1850.0,
-        status: 'VERIFIED',
-        createdAt: DateTime.now().subtract(const Duration(hours: 18)),
-      ),
-    ];
-
-    await localStore.cacheExpenses(
-      initialList.map((e) => e.toJson()).toList().cast<Map<String, dynamic>>(),
-    );
-    double sum = initialList.fold(0.0, (acc, item) => acc + item.amount);
-    state = state.copyWith(
-      expenses: initialList,
-      totalExpenditure: sum,
-      isLoading: false,
-    );
   }
 
   Future<bool> addExpense({
@@ -125,34 +76,39 @@ class ExpenseNotifier extends StateNotifier<ExpenseState> {
     required double amount,
     String? incidentId,
   }) async {
-    final newExp = MedicalExpenseModel(
-      id: DateTime.now().millisecondsSinceEpoch ~/ 1000,
-      incidentId:
-          incidentId ?? 'inc-local-${DateTime.now().millisecondsSinceEpoch}',
-      category: category,
-      description: description,
-      amount: amount,
-      status: 'PENDING',
-      createdAt: DateTime.now(),
-    );
-
+    state = state.copyWith(errorMessage: null);
     try {
-      await apiClient.dio.post(ApiEndpoints.expenses, data: newExp.toJson());
-    } catch (_) {}
-
-    final updated = [newExp, ...state.expenses];
-    await localStore.cacheExpenses(
-      updated.map((e) => e.toJson()).toList().cast<Map<String, dynamic>>(),
-    );
-    double sum = updated.fold(0.0, (acc, item) => acc + item.amount);
-    state = state.copyWith(expenses: updated, totalExpenditure: sum);
-    return true;
+      final payload = {
+        'category': category,
+        'description': description,
+        'amount': amount,
+        if (incidentId != null && incidentId.isNotEmpty)
+          'incidentId': incidentId,
+      };
+      final response = await apiClient.dio.post(
+        ApiEndpoints.expenses,
+        data: payload,
+      );
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        await loadExpenses();
+        return true;
+      }
+      state = state.copyWith(
+        errorMessage: 'Server rejected expense submission.',
+      );
+      return false;
+    } catch (e) {
+      final msg = e is DioException && e.message != null
+          ? e.message!
+          : 'Failed to save medical expense online.';
+      state = state.copyWith(errorMessage: msg);
+      return false;
+    }
   }
 }
 
 final expenseNotifierProvider =
     StateNotifierProvider<ExpenseNotifier, ExpenseState>((ref) {
       final apiClient = ref.watch(apiClientProvider);
-      final localStore = ref.watch(localStoreProvider);
-      return ExpenseNotifier(apiClient: apiClient, localStore: localStore);
+      return ExpenseNotifier(apiClient: apiClient);
     });

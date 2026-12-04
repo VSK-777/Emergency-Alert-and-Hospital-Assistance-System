@@ -1,8 +1,10 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
 import '../core/storage/local_store.dart';
 import '../models/user_model.dart';
+import 'connectivity_provider.dart';
 
 final localStoreProvider = Provider<LocalStore>((ref) => LocalStore());
 
@@ -14,14 +16,12 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 class AuthState {
   final bool isLoading;
   final bool isAuthenticated;
-  final bool isOfflineEmergencyMode;
   final UserModel? user;
   final String? errorMessage;
 
   AuthState({
     this.isLoading = false,
     this.isAuthenticated = false,
-    this.isOfflineEmergencyMode = false,
     this.user,
     this.errorMessage,
   });
@@ -29,15 +29,12 @@ class AuthState {
   AuthState copyWith({
     bool? isLoading,
     bool? isAuthenticated,
-    bool? isOfflineEmergencyMode,
     UserModel? user,
     String? errorMessage,
   }) {
     return AuthState(
       isLoading: isLoading ?? this.isLoading,
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
-      isOfflineEmergencyMode:
-          isOfflineEmergencyMode ?? this.isOfflineEmergencyMode,
       user: user ?? this.user,
       errorMessage: errorMessage,
     );
@@ -53,22 +50,68 @@ class AuthNotifier extends StateNotifier<AuthState> {
     checkInitialAuth();
   }
 
+  String _formatDioError(Object e, String fallback) {
+    if (e is DioException) {
+      final data = e.response?.data;
+      if (data is Map && data['message'] != null) {
+        return data['message'].toString();
+      }
+      if (e.message != null && e.message!.isNotEmpty) {
+        return e.message!;
+      }
+    }
+    return fallback;
+  }
+
   Future<void> checkInitialAuth() async {
     final token = await localStore.getToken();
-    final cachedUserMap = await localStore.getUserProfile();
-
-    if (token != null && cachedUserMap != null) {
-      state = AuthState(
-        isAuthenticated: true,
-        user: UserModel.fromJson(cachedUserMap),
-        isLoading: false,
-      );
-    } else {
+    if (token == null || token.isEmpty) {
       state = AuthState(isAuthenticated: false, isLoading: false);
+      return;
     }
+
+    final online = await isDeviceOnline();
+    if (!online) {
+      state = AuthState(
+        isAuthenticated: false,
+        isLoading: false,
+        errorMessage: 'Internet connection required to verify your session.',
+      );
+      return;
+    }
+
+    try {
+      final response = await apiClient.dio.get(ApiEndpoints.authMe);
+      if (response.statusCode == 200 && response.data is Map) {
+        final user = UserModel.fromJson(
+          Map<String, dynamic>.from(response.data as Map),
+        );
+        await localStore.saveUserProfile(user.toJson());
+        state = AuthState(isAuthenticated: true, user: user, isLoading: false);
+        return;
+      }
+    } catch (e) {
+      if (e is DioException && e.response?.statusCode == 401) {
+        await localStore.clearToken();
+      }
+    }
+
+    state = AuthState(
+      isAuthenticated: false,
+      isLoading: false,
+      errorMessage: 'Session expired or server unreachable. Please sign in online.',
+    );
   }
 
   Future<bool> login(String email, String password) async {
+    if (!await isDeviceOnline()) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Active internet connection required to sign in.',
+      );
+      return false;
+    }
+
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
       final response = await apiClient.dio.post(
@@ -76,67 +119,55 @@ class AuthNotifier extends StateNotifier<AuthState> {
         data: {'email': email.trim(), 'password': password},
       );
 
-      if (response.statusCode == 200) {
-        final data = response.data;
-        final token = data['token'];
-        final user = UserModel(
-          id: data['id'],
-          email: data['email'],
-          fullName: data['fullName'],
-          phoneNumber: data['phoneNumber'] ?? '',
-          role: data['role'] ?? 'CITIZEN',
-          bloodGroup: data['bloodGroup'] ?? 'O+',
-          allergies: data['allergies'] ?? 'None',
-          medicalConditions: data['medicalConditions'] ?? 'None',
+      if (response.statusCode == 200 && response.data is Map) {
+        final data = Map<String, dynamic>.from(response.data as Map);
+        final token = data['token']?.toString() ?? '';
+        var user = UserModel(
+          id: (data['id'] as num?)?.toInt() ?? 0,
+          email: data['email']?.toString() ?? email.trim(),
+          fullName: data['fullName']?.toString() ?? '',
+          phoneNumber: data['phoneNumber']?.toString() ?? '',
+          role: data['role']?.toString() ?? 'CITIZEN',
+          bloodGroup: data['bloodGroup']?.toString(),
+          allergies: data['allergies']?.toString(),
+          medicalConditions: data['medicalConditions']?.toString(),
         );
 
         await localStore.saveToken(token);
-        await localStore.saveUserProfile(user.toJson());
+        try {
+          final meResp = await apiClient.dio.get(ApiEndpoints.authMe);
+          if (meResp.statusCode == 200 && meResp.data is Map) {
+            user = UserModel.fromJson(
+              Map<String, dynamic>.from(meResp.data as Map),
+            );
+          }
+        } catch (_) {}
 
+        await localStore.saveUserProfile(user.toJson());
         state = AuthState(isAuthenticated: true, user: user, isLoading: false);
         return true;
       }
     } catch (e) {
-      // Offline fallback: check if matches cached profile
-      final cachedUser = await localStore.getUserProfile();
-      if (cachedUser != null && cachedUser['email'] == email.trim()) {
-        state = AuthState(
-          isAuthenticated: true,
-          user: UserModel.fromJson(cachedUser),
-          isLoading: false,
-        );
-        return true;
-      }
-
       state = state.copyWith(
         isLoading: false,
-        errorMessage: 'Login failed. Please check credentials or connectivity.',
+        errorMessage: _formatDioError(
+          e,
+          'Login failed. Please check credentials and internet connectivity.',
+        ),
       );
     }
     return false;
   }
 
-  // Emergency Guest / Offline Mode
-  void loginOfflineEmergencyMode() {
-    final offlineUser = UserModel(
-      id: 9999,
-      email: 'emergency.offline@vvit.net',
-      fullName: 'Emergency Citizen (Offline Mode)',
-      phoneNumber: '+919876543210',
-      role: 'CITIZEN',
-      bloodGroup: 'O+',
-      allergies: 'Penicillin (Reported)',
-      medicalConditions: 'Asthma',
-    );
-    state = AuthState(
-      isAuthenticated: true,
-      isOfflineEmergencyMode: true,
-      user: offlineUser,
-      isLoading: false,
-    );
-  }
-
   Future<bool> register(Map<String, dynamic> regData) async {
+    if (!await isDeviceOnline()) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Active internet connection required to register.',
+      );
+      return false;
+    }
+
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
       final response = await apiClient.dio.post(
@@ -144,19 +175,19 @@ class AuthNotifier extends StateNotifier<AuthState> {
         data: regData,
       );
 
-      if (response.statusCode == 201) {
-        final data = response.data;
-        final token = data['token'];
+      if (response.statusCode == 201 && response.data is Map) {
+        final data = Map<String, dynamic>.from(response.data as Map);
+        final token = data['token']?.toString() ?? '';
         final user = UserModel(
-          id: data['id'],
-          email: data['email'],
-          fullName: data['fullName'],
-          phoneNumber: data['phoneNumber'] ?? '',
-          role: data['role'] ?? 'CITIZEN',
-          bloodGroup: regData['bloodGroup'],
-          allergies: regData['allergies'],
-          medicalConditions: regData['medicalConditions'],
-          organization: regData['organization'],
+          id: (data['id'] as num?)?.toInt() ?? 0,
+          email: data['email']?.toString() ?? regData['email']?.toString() ?? '',
+          fullName: data['fullName']?.toString() ?? regData['fullName']?.toString() ?? '',
+          phoneNumber: data['phoneNumber']?.toString() ?? regData['phoneNumber']?.toString() ?? '',
+          role: data['role']?.toString() ?? 'CITIZEN',
+          bloodGroup: regData['bloodGroup']?.toString(),
+          allergies: regData['allergies']?.toString(),
+          medicalConditions: regData['medicalConditions']?.toString(),
+          organization: regData['organization']?.toString(),
         );
 
         await localStore.saveToken(token);
@@ -168,15 +199,38 @@ class AuthNotifier extends StateNotifier<AuthState> {
     } catch (e) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: 'Registration error: $e',
+        errorMessage: _formatDioError(e, 'Registration failed. Please try again.'),
       );
     }
     return false;
   }
 
-  Future<void> updateProfile(UserModel updatedUser) async {
-    await localStore.saveUserProfile(updatedUser.toJson());
-    state = state.copyWith(user: updatedUser);
+  Future<bool> updateProfile(UserModel updatedUser) async {
+    try {
+      final response = await apiClient.dio.put(
+        ApiEndpoints.usersProfile,
+        data: {
+          'fullName': updatedUser.fullName,
+          'phoneNumber': updatedUser.phoneNumber,
+          'bloodGroup': updatedUser.bloodGroup,
+          'allergies': updatedUser.allergies,
+          'medicalConditions': updatedUser.medicalConditions,
+        },
+      );
+      if (response.statusCode == 200) {
+        final saved = response.data is Map
+            ? UserModel.fromJson(Map<String, dynamic>.from(response.data as Map))
+            : updatedUser;
+        await localStore.saveUserProfile(saved.toJson());
+        state = state.copyWith(user: saved);
+        return true;
+      }
+    } catch (e) {
+      state = state.copyWith(
+        errorMessage: _formatDioError(e, 'Failed to save profile online.'),
+      );
+    }
+    return false;
   }
 
   Future<void> logout() async {

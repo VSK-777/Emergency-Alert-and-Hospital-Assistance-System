@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import '../../providers/connectivity_provider.dart';
 import '../storage/local_store.dart';
 
 class ApiClient {
@@ -8,8 +9,8 @@ class ApiClient {
   ApiClient({required this.localStore})
     : dio = Dio(
         BaseOptions(
-          connectTimeout: const Duration(seconds: 8),
-          receiveTimeout: const Duration(seconds: 8),
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 12),
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
@@ -19,6 +20,18 @@ class ApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          final online = await isDeviceOnline();
+          if (!online) {
+            return handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionError,
+                message:
+                    'Active internet connection is required (Online-only mode).',
+              ),
+            );
+          }
+
           final token = await localStore.getToken();
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
@@ -26,7 +39,6 @@ class ApiClient {
           return handler.next(options);
         },
         onError: (DioException error, handler) {
-          // Pass through for fine-grained handling by repositories/providers
           return handler.next(error);
         },
       ),

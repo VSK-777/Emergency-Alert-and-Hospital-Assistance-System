@@ -135,7 +135,7 @@ class HomeScreen extends ConsumerWidget {
             onPressed: () => context.push('/notifications'),
           ),
           IconButton(
-            tooltip: 'Sync Offline Incidents',
+            tooltip: 'Refresh Live Grid',
             icon: emergencyState.isSyncing
                 ? const SizedBox(
                     width: 18,
@@ -145,9 +145,10 @@ class HomeScreen extends ConsumerWidget {
                       strokeWidth: 2,
                     ),
                   )
-                : const Icon(Icons.sync),
-            onPressed: () =>
-                ref.read(emergencyNotifierProvider.notifier).triggerSync(),
+                : const Icon(Icons.refresh),
+            onPressed: () => ref
+                .read(emergencyNotifierProvider.notifier)
+                .refreshIncidents(),
           ),
           IconButton(
             tooltip: 'Profile & Medical Record',
@@ -160,12 +161,12 @@ class HomeScreen extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 1. Connectivity Status Banner
+            // 1. Connectivity Status Banner (Online-Only Mode)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               color: isOnline
                   ? AppTheme.verifiedGreen.withOpacity(0.12)
-                  : AppTheme.warningOrange.withOpacity(0.15),
+                  : AppTheme.emergencyRed.withOpacity(0.14),
               child: Row(
                 children: [
                   Icon(
@@ -173,42 +174,23 @@ class HomeScreen extends ConsumerWidget {
                     size: 18,
                     color: isOnline
                         ? AppTheme.verifiedGreen
-                        : AppTheme.warningOrange,
+                        : AppTheme.emergencyRed,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       isOnline
-                          ? 'Online • Connected to Spring Boot Backend API'
-                          : 'Offline Mode • Local Storage & First Aid Protocols Active',
+                          ? 'Online Mode • Connected to Live Emergency Grid'
+                          : 'No Internet Connection • Active internet required for SOS & Live Data',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         color: isOnline
                             ? AppTheme.verifiedGreen
-                            : AppTheme.warningOrange,
+                            : AppTheme.emergencyRed,
                       ),
                     ),
                   ),
-                  if (authState.isOfflineEmergencyMode)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.warningOrange,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: const Text(
-                        'EMERGENCY GUEST',
-                        style: TextStyle(
-                          fontSize: 9,
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -476,19 +458,19 @@ class HomeScreen extends ConsumerWidget {
                       _buildActionCard(
                         context,
                         title: 'AI Medical Triage',
-                        subtitle: 'Gemini & Offline NLP',
+                        subtitle: 'Live Gemini Clinical AI',
                         icon: AppIcons.triageAi,
                         color: Colors.purple.shade700,
-                        badge: 'AI ASSIST',
+                        badge: 'ONLINE AI',
                         onTap: () => context.push('/ai'),
                       ),
                       _buildActionCard(
                         context,
-                        title: 'Offline First Aid',
+                        title: 'First Aid Guide',
                         subtitle: 'CPR & trauma manuals',
                         icon: AppIcons.firstAid,
                         color: AppTheme.trustBlue,
-                        badge: 'OFFLINE',
+                        badge: 'CLINICAL',
                         onTap: () => context.push('/first-aid'),
                       ),
                       _buildActionCard(
@@ -518,11 +500,11 @@ class HomeScreen extends ConsumerWidget {
                       ),
                       _buildActionCard(
                         context,
-                        title: 'Offline Map',
-                        subtitle: 'GPS & OSM Coordinates',
+                        title: 'Live Map',
+                        subtitle: 'GPS & OpenStreetMap',
                         icon: AppIcons.map,
                         color: Colors.indigo.shade600,
-                        badge: 'OFFLINE',
+                        badge: 'ONLINE',
                         onTap: () => context.push('/map'),
                       ),
                       _buildActionCard(

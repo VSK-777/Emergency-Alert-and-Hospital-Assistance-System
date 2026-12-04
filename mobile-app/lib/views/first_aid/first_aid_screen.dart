@@ -14,10 +14,10 @@ class FirstAidScreen extends ConsumerWidget {
     final filteredItems = ref.watch(filteredFirstAidProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Offline First Aid Guide')),
+      appBar: AppBar(title: const Text('First Aid Clinical Guide')),
       body: Column(
         children: [
-          // Offline notice & search
+          // Verification notice & search
           Container(
             padding: const EdgeInsets.all(12),
             color: Colors.white,
@@ -26,14 +26,14 @@ class FirstAidScreen extends ConsumerWidget {
                 Row(
                   children: [
                     const Icon(
-                      Icons.offline_pin,
+                      Icons.verified_user,
                       size: 16,
                       color: AppTheme.verifiedGreen,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '100% Offline Knowledge Base • Authoritative Life Support (Red Cross / WHO)',
+                        'Verified Clinical Protocol Guide (Red Cross / WHO)',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,

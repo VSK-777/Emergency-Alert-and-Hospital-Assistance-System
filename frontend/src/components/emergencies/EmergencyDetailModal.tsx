@@ -111,7 +111,7 @@ export const EmergencyDetailModal: React.FC<EmergencyDetailModalProps> = ({
     try {
       const response = await aiApi.generateTriage({
         emergencyType: incident.source === 'SMARTWATCH_AUTO' ? 'FALL_IMPACT' : 'MANUAL_SOS',
-        patientMedicalNotes: `Blood: ${incident.bloodGroup || 'O+'}, Allergies: ${
+        patientMedicalNotes: `Blood: ${incident.bloodGroup || 'Unknown'}, Allergies: ${
           incident.allergies || 'None'
         }, Conditions: ${incident.medicalConditions || 'None'}`,
         query: incident.detectionReason || 'Urgent medical assistance requested.',
@@ -169,18 +169,18 @@ export const EmergencyDetailModal: React.FC<EmergencyDetailModalProps> = ({
             <div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">Victim Full Name</span>
               <p className="text-xs font-bold text-slate-900 dark:text-white">
-                {incident.patientName || 'Sai Krishna VSK'}
+                {incident.patientName || 'Unidentified Patient'}
               </p>
             </div>
             <div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">Blood Group</span>
-              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">{incident.bloodGroup || 'O+'}</p>
+              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">{incident.bloodGroup || 'Unknown'}</p>
             </div>
             <div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">Contact Number</span>
               <p className="text-xs font-mono text-slate-700 dark:text-slate-200 flex items-center gap-1">
                 <Phone className="h-3 w-3 text-slate-400" />
-                {incident.patientPhone || '+91 98765 43210'}
+                {incident.patientPhone || 'Phone unlisted'}
               </p>
             </div>
           </div>
@@ -191,7 +191,7 @@ export const EmergencyDetailModal: React.FC<EmergencyDetailModalProps> = ({
             </div>
             <div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">Pre-existing Medical Conditions:</span>
-              <p className="text-slate-700 dark:text-slate-300 font-medium">{incident.medicalConditions || 'Asthma (Mild)'}</p>
+              <p className="text-slate-700 dark:text-slate-300 font-medium">{incident.medicalConditions || 'None recorded'}</p>
             </div>
           </div>
         </div>

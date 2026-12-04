@@ -5,7 +5,7 @@ import { useAuthStore } from '../store/authStore';
 import type { Hospital, EmergencyIncident } from '../types';
 import { Modal } from '../components/common/Modal';
 import { Badge } from '../components/common/Badge';
-import { DEFAULT_REGIONAL_HOSPITALS } from './CitizenDashboardPage';
+import { VVIT_CAMPUS } from '../config/vvitLocation';
 import {
   Building2,
   Phone,
@@ -33,12 +33,12 @@ export const HospitalsPage: React.FC = () => {
   const [editAmbulances, setEditAmbulances] = useState(0);
   const [editCapacity, setEditCapacity] = useState(0);
 
-  // Create form state
+  // Create form state (anchored near VVIT Nambur campus)
   const [newName, setNewName] = useState('');
   const [newAddress, setNewAddress] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newLat, setNewLat] = useState(16.35);
-  const [newLng, setNewLng] = useState(80.52);
+  const [newLat, setNewLat] = useState<number>(VVIT_CAMPUS.lat);
+  const [newLng, setNewLng] = useState<number>(VVIT_CAMPUS.lng);
 
   const canManageHospitals = user?.role === 'ADMIN';
   const isHospitalStaff = user?.role === 'HOSPITAL_STAFF';
@@ -47,14 +47,10 @@ export const HospitalsPage: React.FC = () => {
     hospitalApi
       .getHospitals()
       .then((data) => {
-        if (data && data.length > 0) {
-          setHospitals(data);
-        } else {
-          setHospitals(DEFAULT_REGIONAL_HOSPITALS);
-        }
+        setHospitals(data || []);
       })
       .catch(() => {
-        setHospitals(DEFAULT_REGIONAL_HOSPITALS);
+        setHospitals([]);
       });
   };
 

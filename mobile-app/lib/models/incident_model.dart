@@ -1,3 +1,5 @@
+import '../core/constants/vvit_constants.dart';
+
 class IncidentModel {
   final String id;
   final int? userId;
@@ -34,8 +36,8 @@ class IncidentModel {
     this.assignedHospitalName,
     this.assignedResponderName,
     this.assignedAmbulanceReg,
-    this.deliveryStatus = 'Saved locally',
-    this.syncStatus = 'PENDING',
+    this.deliveryStatus = 'Dispatched',
+    this.syncStatus = 'SYNCED',
     required this.idempotencyKey,
     required this.createdAt,
   });
@@ -49,8 +51,12 @@ class IncidentModel {
       source: json['source'] ?? 'MOBILE_SOS',
       category: json['category'] ?? 'MEDICAL_EMERGENCY',
       status: json['status'] ?? 'PENDING',
-      latitude: (json['latitude'] as num?)?.toDouble() ?? 16.3533,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? 80.5238,
+      latitude:
+          (json['latitude'] as num?)?.toDouble() ??
+          VvitConstants.campusLatitude,
+      longitude:
+          (json['longitude'] as num?)?.toDouble() ??
+          VvitConstants.campusLongitude,
       accuracyMeters: (json['accuracyMeters'] as num?)?.toDouble(),
       detectionReason: json['detectionReason'] ?? 'SOS Triggered',
       detectionScore: (json['detectionScore'] as num?)?.toDouble() ?? 1.0,

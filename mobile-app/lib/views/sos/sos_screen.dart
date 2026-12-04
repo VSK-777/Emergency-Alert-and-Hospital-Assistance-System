@@ -177,7 +177,7 @@ class SosScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'GPS Coordinates: ${active?.latitude.toStringAsFixed(4) ?? '16.3533'}° N, ${active?.longitude.toStringAsFixed(4) ?? '80.5238'}° E • Accuracy: ±4.5m',
+                      'GPS Coordinates: ${(active?.latitude ?? emergencyState.currentLatitude).toStringAsFixed(4)}° N, ${(active?.longitude ?? emergencyState.currentLongitude).toStringAsFixed(4)}° E',
                       style: const TextStyle(
                         color: Colors.white60,
                         fontSize: 11,
@@ -202,21 +202,18 @@ class SosScreen extends ConsumerWidget {
                 iconColor: Colors.teal.shade700,
                 title:
                     active?.assignedHospitalName ??
-                    'AIIMS Mangalagiri Trauma Center',
-                subtitle:
-                    'Level 1 Trauma • 15 ICU Beds Available • ER Pre-alert Delivered',
-                badgeText: 'PRE-ALERTED',
-                badgeColor: Colors.teal,
-                actionLabel: 'Call ER',
-                onAction: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Simulated Call: Dialing AIIMS Mangalagiri ER (+91 86452 80000)',
-                      ),
-                    ),
-                  );
-                },
+                    'Hospital Assignment Pending',
+                subtitle: active?.assignedHospitalName != null
+                    ? 'Hospital pre-alert active • Live coordination status: ${active!.status}'
+                    : 'Waiting for nearest available trauma center response',
+                badgeText: active?.assignedHospitalName != null
+                    ? 'PRE-ALERTED'
+                    : 'PENDING',
+                badgeColor: active?.assignedHospitalName != null
+                    ? Colors.teal
+                    : Colors.blueGrey,
+                actionLabel: 'View Hospitals',
+                onAction: () => context.push('/hospitals'),
               ),
               const SizedBox(height: 10),
 
@@ -225,22 +222,20 @@ class SosScreen extends ConsumerWidget {
                 context,
                 icon: AppIcons.ambulance,
                 iconColor: Colors.deepOrange.shade700,
-                title:
-                    'Ambulance ${active?.assignedAmbulanceReg ?? 'AP 16 TE 1081'} (ALS)',
-                subtitle:
-                    'Driver: S. K. Naidu (+91 94401 23456) • ETA: 6 mins (En Route)',
-                badgeText: 'EN ROUTE',
-                badgeColor: Colors.orange,
-                actionLabel: 'Call Driver',
-                onAction: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Simulated Call: Dialing Ambulance Driver S. K. Naidu (+91 94401 23456)',
-                      ),
-                    ),
-                  );
-                },
+                title: active?.assignedAmbulanceReg != null
+                    ? 'Ambulance ${active!.assignedAmbulanceReg}'
+                    : 'Ambulance Dispatch Pending',
+                subtitle: active?.assignedAmbulanceReg != null
+                    ? 'Unit dispatched to incident coordinates'
+                    : 'Checking live availability of ALS / BLS fleet units',
+                badgeText: active?.assignedAmbulanceReg != null
+                    ? 'ASSIGNED'
+                    : 'SEARCHING',
+                badgeColor: active?.assignedAmbulanceReg != null
+                    ? Colors.orange
+                    : Colors.blueGrey,
+                actionLabel: 'Track Fleet',
+                onAction: () => context.push('/ambulance'),
               ),
               const SizedBox(height: 10),
 
@@ -251,21 +246,18 @@ class SosScreen extends ConsumerWidget {
                 iconColor: Colors.green.shade700,
                 title:
                     active?.assignedResponderName ??
-                    'Ramesh Kumar T (NSS Volunteer)',
-                subtitle:
-                    'CPR Certified • Distance: 250m • First responder responding on foot',
-                badgeText: 'ACCEPTED',
-                badgeColor: Colors.green,
-                actionLabel: 'Contact',
-                onAction: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Simulated Contact: Messaging NSS Volunteer Ramesh Kumar T (+91 98765 43211)',
-                      ),
-                    ),
-                  );
-                },
+                    'Awaiting Nearby Responder',
+                subtitle: active?.assignedResponderName != null
+                    ? 'Volunteer responder assigned to your incident'
+                    : 'Pinging online nearby verified volunteers',
+                badgeText: active?.assignedResponderName != null
+                    ? 'ACCEPTED'
+                    : 'PENDING',
+                badgeColor: active?.assignedResponderName != null
+                    ? Colors.green
+                    : Colors.blueGrey,
+                actionLabel: 'Responders',
+                onAction: () => context.push('/responder'),
               ),
               const SizedBox(height: 20),
 

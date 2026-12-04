@@ -160,29 +160,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
             const SizedBox(height: 16),
 
-            const SizedBox(height: 10),
-
-            // Offline Emergency Bypass
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppTheme.warningOrange,
-                side: const BorderSide(
-                  color: AppTheme.warningOrange,
-                  width: 1.5,
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 12),
+            // Online-Only Mode Indicator
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.blue.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.blue.withValues(alpha: 0.25)),
               ),
-              icon: const Icon(Icons.offline_bolt_outlined),
-              label: const Text(
-                'Instant Offline Emergency Mode',
-                style: TextStyle(fontWeight: FontWeight.bold),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.cloud_done, size: 18, color: Colors.blue),
+                  SizedBox(width: 8),
+                  Text(
+                    'Online-Only Mode • Active internet connection required',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ],
               ),
-              onPressed: () {
-                ref
-                    .read(authNotifierProvider.notifier)
-                    .loginOfflineEmergencyMode();
-                context.go('/home');
-              },
             ),
             const SizedBox(height: 16),
 

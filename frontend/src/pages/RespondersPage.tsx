@@ -108,7 +108,7 @@ export const RespondersPage: React.FC = () => {
                         {resp.name}
                       </h3>
                       <p className="text-xs text-slate-500 font-medium">
-                        {resp.organization || 'VVIT Volunteer'}
+                        {resp.organization || 'Community Volunteer'}
                       </p>
                     </div>
                   </div>
@@ -131,9 +131,13 @@ export const RespondersPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Direct Phone:</span>
-                    <a href={`tel:${resp.phoneNumber}`} className="text-blue-600 font-mono hover:underline">
-                      {resp.phoneNumber || '+91 98765 43211'}
-                    </a>
+                    {resp.phoneNumber ? (
+                      <a href={`tel:${resp.phoneNumber}`} className="text-blue-600 font-mono hover:underline">
+                        {resp.phoneNumber}
+                      </a>
+                    ) : (
+                      <span className="text-slate-400">Phone unlisted</span>
+                    )}
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Verification:</span>

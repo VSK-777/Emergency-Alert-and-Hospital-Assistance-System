@@ -53,8 +53,6 @@ class AppIcons {
   static const IconData liveLocation = Icons.my_location_outlined;
   static const IconData map = Icons.map_outlined;
   static const IconData navigation = Icons.navigation_outlined;
-  static const IconData offlineSync = Icons.sync_outlined;
-  static const IconData offlineMesh = Icons.cloud_sync_outlined;
   static const IconData battery = Icons.battery_charging_full_outlined;
   static const IconData signal = Icons.signal_cellular_alt_outlined;
 

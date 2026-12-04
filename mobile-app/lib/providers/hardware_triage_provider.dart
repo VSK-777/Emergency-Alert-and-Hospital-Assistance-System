@@ -140,7 +140,10 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
       final payload = t.toJson(state.deviceIdentifier);
       await apiClient.dio.post(ApiEndpoints.deviceTelemetry, data: payload);
     } catch (_) {
-      // Backend relay offline fallback
+      state = state.copyWith(
+        lastTelemetryLog:
+            'Telemetry relay requires active internet connection.',
+      );
     }
   }
 

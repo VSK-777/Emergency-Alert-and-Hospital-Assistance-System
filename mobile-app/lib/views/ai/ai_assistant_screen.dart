@@ -266,21 +266,15 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                       vertical: 1,
                     ),
                     decoration: BoxDecoration(
-                      color: msg.triageData!.isOfflineResult
-                          ? Colors.orange.shade100
-                          : Colors.green.shade100,
+                      color: Colors.green.shade100,
                       borderRadius: BorderRadius.circular(3),
                     ),
                     child: Text(
-                      msg.triageData!.isOfflineResult
-                          ? 'OFFLINE PROTOCOL'
-                          : 'ONLINE GEMINI',
+                      'ONLINE GEMINI',
                       style: TextStyle(
                         fontSize: 8,
                         fontWeight: FontWeight.bold,
-                        color: msg.triageData!.isOfflineResult
-                            ? Colors.orange.shade900
-                            : Colors.green.shade900,
+                        color: Colors.green.shade900,
                       ),
                     ),
                   ),

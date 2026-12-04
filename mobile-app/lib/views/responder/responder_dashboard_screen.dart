@@ -68,16 +68,14 @@ class ResponderDashboardScreen extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              user?.fullName ??
-                                  'Ramesh Kumar T (NSS Volunteer)',
+                              user?.fullName ?? 'Verified Responder',
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
                             Text(
-                              user?.organization ??
-                                  'National Service Scheme (NSS) • Unit 4',
+                              user?.organization ?? 'Community Volunteer Unit',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: Colors.grey.shade700,

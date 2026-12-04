@@ -19,6 +19,7 @@ import { responderApi } from '../api/responders';
 import { useAuthStore } from '../store/authStore';
 import type { Responder, EmergencyIncident } from '../types';
 import { Badge } from '../components/common/Badge';
+import { VVIT_CAMPUS } from '../config/vvitLocation';
 
 export const ResponderDashboardPage: React.FC = () => {
   const { user } = useAuthStore();
@@ -75,12 +76,12 @@ export const ResponderDashboardPage: React.FC = () => {
             setResponder(updated);
           },
           async () => {
-            const updated = await responderApi.updateAvailability(nextState, 16.352, 80.524);
+            const updated = await responderApi.updateAvailability(nextState, VVIT_CAMPUS.lat, VVIT_CAMPUS.lng);
             setResponder(updated);
           }
         );
       } else {
-        const updated = await responderApi.updateAvailability(nextState, 16.352, 80.524);
+        const updated = await responderApi.updateAvailability(nextState, VVIT_CAMPUS.lat, VVIT_CAMPUS.lng);
         setResponder(updated);
       }
     } catch (err: any) {
@@ -237,7 +238,7 @@ export const ResponderDashboardPage: React.FC = () => {
 
             <div className="flex items-center gap-2">
               <a
-                href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${responder?.latitude || 16.352},${responder?.longitude || 80.524};${activeAssignment.latitude},${activeAssignment.longitude}`}
+                href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${responder?.latitude || VVIT_CAMPUS.lat},${responder?.longitude || VVIT_CAMPUS.lng};${activeAssignment.latitude},${activeAssignment.longitude}`}
                 target="_blank"
                 rel="noreferrer"
                 className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors"
@@ -253,7 +254,7 @@ export const ResponderDashboardPage: React.FC = () => {
             <div>
               <span className="text-slate-500 block text-[10px]">Blood Group</span>
               <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                {activeAssignment.bloodGroup || 'O+'}
+                {activeAssignment.bloodGroup || 'Unknown'}
               </span>
             </div>
             <div>
@@ -265,18 +266,22 @@ export const ResponderDashboardPage: React.FC = () => {
             <div>
               <span className="text-slate-500 block text-[10px]">Pre-existing Conditions</span>
               <span className="text-slate-800 dark:text-slate-200">
-                {activeAssignment.medicalConditions || 'Asthma (Mild)'}
+                {activeAssignment.medicalConditions || 'None recorded'}
               </span>
             </div>
             <div>
               <span className="text-slate-500 block text-[10px]">Emergency Phone</span>
-              <a
-                href={`tel:${activeAssignment.patientPhone || '+919876543210'}`}
-                className="font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
-              >
-                <Phone className="h-3 w-3" />
-                {activeAssignment.patientPhone || '+91 98765 43210'}
-              </a>
+              {activeAssignment.patientPhone ? (
+                <a
+                  href={`tel:${activeAssignment.patientPhone}`}
+                  className="font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                >
+                  <Phone className="h-3 w-3" />
+                  {activeAssignment.patientPhone}
+                </a>
+              ) : (
+                <span className="text-slate-400">Phone unlisted</span>
+              )}
             </div>
           </div>
 

@@ -4,7 +4,7 @@ import { hospitalApi } from '../api/hospitals';
 import { ambulanceApi } from '../api/ambulances';
 import { responderApi } from '../api/responders';
 import { deviceApi } from '../api/devices';
-import type { Hospital, Ambulance, Responder, SmartwatchDevice, EmergencyIncident } from '../types';
+import type { Hospital, Ambulance, Responder, SmartwatchDevice } from '../types';
 import { StatCard } from '../components/common/StatCard';
 import { QuickActionsBar } from '../components/dashboard/QuickActionsBar';
 import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
@@ -26,7 +26,7 @@ import {
 import { Link } from 'react-router-dom';
 
 export const DashboardPage: React.FC = () => {
-  const { activeIncidents, fetchActiveIncidents, selectedIncident, setSelectedIncident } =
+  const { activeIncidents, allIncidents, fetchActiveIncidents, fetchAllIncidents, selectedIncident, setSelectedIncident } =
     useEmergencyStore();
 
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
@@ -36,6 +36,7 @@ export const DashboardPage: React.FC = () => {
 
   useEffect(() => {
     fetchActiveIncidents();
+    fetchAllIncidents();
     hospitalApi.getHospitals().then(setHospitals);
     ambulanceApi.getAmbulances().then(setAmbulances);
     responderApi.getResponders().then(setResponders);
@@ -43,13 +44,64 @@ export const DashboardPage: React.FC = () => {
 
     const interval = setInterval(() => {
       fetchActiveIncidents();
+      fetchAllIncidents();
     }, 10000);
     return () => clearInterval(interval);
-  }, [fetchActiveIncidents]);
+  }, [fetchActiveIncidents, fetchAllIncidents]);
 
   const totalIcus = hospitals.reduce((acc, h) => acc + h.availableIcus, 0);
   const totalAmbulancesAvailable = ambulances.filter((a) => a.status === 'AVAILABLE').length;
   const onCallResponders = responders.filter((r) => r.isAvailable).length;
+
+  // Compute live response time from real incident resolution/update timestamps
+  const responseDurationsMs = allIncidents
+    .map((inc) => {
+      const start = new Date(inc.createdAt).getTime();
+      const endStr = inc.resolvedAt || (inc.status !== 'PENDING' ? inc.updatedAt : undefined);
+      if (!endStr || isNaN(start)) return null;
+      const end = new Date(endStr).getTime();
+      return end > start ? end - start : null;
+    })
+    .filter((ms): ms is number => ms !== null);
+
+  const avgResponseValue =
+    responseDurationsMs.length > 0
+      ? `${(
+          responseDurationsMs.reduce((sum, ms) => sum + ms, 0) /
+          responseDurationsMs.length /
+          60000
+        ).toFixed(1)}m`
+      : '--';
+
+  // Build real 24-hour trend buckets from fetched incidents
+  const trendSlots = [
+    { label: '00:00', minHour: 0, maxHour: 3 },
+    { label: '04:00', minHour: 4, maxHour: 7 },
+    { label: '08:00', minHour: 8, maxHour: 11 },
+    { label: '12:00', minHour: 12, maxHour: 15 },
+    { label: '16:00', minHour: 16, maxHour: 19 },
+    { label: '20:00', minHour: 20, maxHour: 23 },
+  ];
+  const trendData = [
+    ...trendSlots.map((slot) => {
+      const slotIncidents = allIncidents.filter((inc) => {
+        const hour = new Date(inc.createdAt).getHours();
+        return hour >= slot.minHour && hour <= slot.maxHour;
+      });
+      return {
+        time: slot.label,
+        falls: slotIncidents.filter((i) => i.source === 'SMARTWATCH_AUTO').length,
+        sos: slotIncidents.filter((i) => i.source !== 'SMARTWATCH_AUTO').length,
+        resolved: slotIncidents.filter((i) => i.status === 'RESOLVED').length,
+      };
+    }),
+    {
+      time: 'Now',
+      falls: activeIncidents.filter((i) => i.source === 'SMARTWATCH_AUTO').length,
+      sos: activeIncidents.filter((i) => i.source !== 'SMARTWATCH_AUTO').length,
+      resolved: allIncidents.filter((i) => i.status === 'RESOLVED').length,
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -64,11 +116,11 @@ export const DashboardPage: React.FC = () => {
           subtitle="Real-time incidents"
           icon={AlertTriangle}
           color="red"
-          trend={{ value: activeIncidents.length > 0 ? '+1 active' : 'Stable', isPositive: false }}
+          trend={{ value: activeIncidents.length > 0 ? `${activeIncidents.length} active` : 'Stable', isPositive: activeIncidents.length === 0 }}
         />
         <StatCard
           title="ESP32 Hardware"
-          value={devices.length > 0 ? devices.length : 1}
+          value={devices.length}
           subtitle="CSP-Triage-V1"
           icon={Cpu}
           color="purple"
@@ -90,17 +142,16 @@ export const DashboardPage: React.FC = () => {
         <StatCard
           title="On-Call Responders"
           value={onCallResponders}
-          subtitle="NSS / Red Cross"
+          subtitle="Volunteers ready"
           icon={HeartHandshake}
           color="green"
         />
         <StatCard
           title="Avg Response Time"
-          value="4.2m"
-          subtitle="AI-assisted dispatch"
+          value={avgResponseValue}
+          subtitle={responseDurationsMs.length > 0 ? `${responseDurationsMs.length} timed dispatches` : 'Awaiting dispatch data'}
           icon={Timer}
           color="blue"
-          trend={{ value: '-1.4 min', isPositive: true }}
         />
       </div>
 
@@ -128,7 +179,7 @@ export const DashboardPage: React.FC = () => {
 
       {/* Analytics & Trends Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <EmergencyTrendsChart />
+        <EmergencyTrendsChart data={trendData} />
         <HospitalLoadChart hospitals={hospitals} />
       </div>
 

@@ -6,6 +6,7 @@ import { useAuthStore } from '../store/authStore';
 import type { Ambulance, AmbulanceStatus, Hospital } from '../types';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
+import { VVIT_CAMPUS } from '../config/vvitLocation';
 import {
   Ambulance as AmbulanceIcon,
   Phone,
@@ -32,14 +33,19 @@ export const AmbulancesPage: React.FC = () => {
   const [newType, setNewType] = useState<'ALS' | 'BLS'>('ALS');
   const [newDriverName, setNewDriverName] = useState('');
   const [newDriverPhone, setNewDriverPhone] = useState('');
-  const [newHospitalId, setNewHospitalId] = useState<number>(1);
+  const [newHospitalId, setNewHospitalId] = useState<number>(0);
   const [newEquipment, setNewEquipment] = useState('Ventilator, Defibrillator, Oxygen');
 
   const canManageFleet = user?.role === 'ADMIN' || user?.role === 'HOSPITAL_STAFF';
 
   const loadData = () => {
     ambulanceApi.getAmbulances().then(setAmbulances);
-    hospitalApi.getHospitals().then(setHospitals);
+    hospitalApi.getHospitals().then((list) => {
+      setHospitals(list);
+      if (list.length > 0) {
+        setNewHospitalId((prev) => (prev > 0 ? prev : list[0].id));
+      }
+    });
   };
 
   useEffect(() => {
@@ -58,6 +64,7 @@ export const AmbulancesPage: React.FC = () => {
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const selectedHospital = hospitals.find((h) => h.id === newHospitalId);
       await ambulanceApi.createAmbulance({
         vehicleNumber: newVehicleNumber,
         vehicleType: newType,
@@ -65,8 +72,8 @@ export const AmbulancesPage: React.FC = () => {
         driverPhone: newDriverPhone,
         hospitalId: newHospitalId,
         equipment: newEquipment,
-        latitude: 16.353,
-        longitude: 80.523,
+        latitude: selectedHospital?.latitude ?? VVIT_CAMPUS.lat,
+        longitude: selectedHospital?.longitude ?? VVIT_CAMPUS.lng,
       });
       loadData();
       setIsCreateOpen(false);
@@ -184,7 +191,7 @@ export const AmbulancesPage: React.FC = () => {
                     <Building2 className="h-3.5 w-3.5" /> Station Base:
                   </span>
                   <span className="font-medium text-slate-700 dark:text-slate-200 truncate max-w-[160px]">
-                    {amb.hospital?.name || 'AIIMS Mangalagiri Base'}
+                    {amb.hospital?.name || 'Unassigned Base'}
                   </span>
                 </div>
                 {amb.equipment && (

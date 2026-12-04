@@ -14,18 +14,18 @@ interface EmergencyTrendsChartProps {
   data?: Array<{ time: string; falls: number; sos: number; resolved: number }>;
 }
 
-const defaultData = [
-  { time: '00:00', falls: 1, sos: 0, resolved: 1 },
-  { time: '04:00', falls: 0, sos: 1, resolved: 1 },
-  { time: '08:00', falls: 3, sos: 2, resolved: 4 },
-  { time: '12:00', falls: 4, sos: 3, resolved: 6 },
-  { time: '16:00', falls: 2, sos: 4, resolved: 5 },
-  { time: '20:00', falls: 5, sos: 3, resolved: 7 },
-  { time: 'Now', falls: 2, sos: 1, resolved: 3 },
+const emptyTimeline = [
+  { time: '00:00', falls: 0, sos: 0, resolved: 0 },
+  { time: '04:00', falls: 0, sos: 0, resolved: 0 },
+  { time: '08:00', falls: 0, sos: 0, resolved: 0 },
+  { time: '12:00', falls: 0, sos: 0, resolved: 0 },
+  { time: '16:00', falls: 0, sos: 0, resolved: 0 },
+  { time: '20:00', falls: 0, sos: 0, resolved: 0 },
+  { time: 'Now', falls: 0, sos: 0, resolved: 0 },
 ];
 
 export const EmergencyTrendsChart: React.FC<EmergencyTrendsChartProps> = ({
-  data = defaultData,
+  data = emptyTimeline,
 }) => {
   const { theme } = useThemeStore();
   const isDark = theme === 'dark';
