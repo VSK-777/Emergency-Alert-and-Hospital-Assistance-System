@@ -489,7 +489,7 @@ export const CitizenDashboardPage: React.FC = () => {
             description="Check your network connection or refresh GPS telemetry."
           />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid gap-4 grid-cols-1 min-[600px]:[grid-template-columns:repeat(auto-fill,minmax(min(100%,265px),1fr))] min-[1400px]:[grid-template-columns:repeat(4,minmax(0,1fr))]">
             {sortedHospitals.map(({ hospital, distanceKm }) => (
               <HospitalCard
                 key={hospital.id}
