@@ -1,346 +1,381 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Ambulance as AmbulanceIcon,
+  BedDouble,
   Building2,
-  AlertCircle,
   CheckCircle2,
-  XCircle,
+  ClipboardCheck,
   Clock,
-  Bed,
-  Ambulance,
+  Edit,
+  Heart,
   Phone,
-  MapPin,
-  Sparkles,
-  HeartPulse,
-  User,
-  ShieldAlert,
-  Edit2,
-  RefreshCw,
-  ArrowRight,
   Radio,
+  RefreshCw,
+  ShieldAlert,
+  XCircle,
 } from 'lucide-react';
 import { hospitalApi } from '../api/hospitals';
-import { useEmergencyStore } from '../store/emergencyStore';
-import type { Hospital, EmergencyIncident } from '../types';
+import { useAuthStore } from '../store/authStore';
+import type { EmergencyIncident, Hospital } from '../types';
+import { StatCard } from '../components/common/StatCard';
+import { StatusBadge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
-import { Badge } from '../components/common/Badge';
-import { LiveEmergencyMap, OSM_TEST_LOCATION } from '../components/map/LiveEmergencyMap';
+import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
+import { VVIT_CAMPUS } from '../config/vvitLocation';
+import {
+  EmergencyAlertBanner,
+  EmptyState,
+  ErrorState,
+  FormField,
+  FormInput,
+  FormSelect,
+  LoadingState,
+  PageHeader,
+  PrimaryButton,
+  SecondaryButton,
+} from '../components/ui';
+import { cn } from '../utils/cn';
+
+const PREP_MILESTONES: Array<{ code: string; label: string }> = [
+  { code: 'PREPARATION_STARTED', label: 'Trauma Bay Initiated' },
+  { code: 'TRAUMA_NOTIFIED', label: 'Trauma Team Alerted' },
+  { code: 'RESOURCES_PREPARED', label: 'Blood & O2 Ready' },
+  { code: 'PATIENT_EXPECTED', label: 'Patient Expected' },
+  { code: 'PATIENT_ARRIVED', label: 'Arrived at ER' },
+  { code: 'ADMITTED', label: 'Admitted & Treated' },
+];
 
 export const HospitalDashboardPage: React.FC = () => {
+  const { user } = useAuthStore();
   const [hospital, setHospital] = useState<Hospital | null>(null);
-  const [incidents, setIncidents] = useState<EmergencyIncident[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [emergencies, setEmergencies] = useState<EmergencyIncident[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<EmergencyIncident | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Decline Modal
+  // Decline Modal State
   const [declineModalOpen, setDeclineModalOpen] = useState(false);
-  const [declineReason, setDeclineReason] = useState('No ICU beds currently available');
+  const [declineTargetId, setDeclineTargetId] = useState<string | null>(null);
+  const [declineReason, setDeclineReason] = useState('No ICU Beds Currently Available');
+  const [isSubmittingAction, setIsSubmittingAction] = useState(false);
 
-  // Edit Capacity Modal
+  // Capacity Edit Modal State
   const [capacityModalOpen, setCapacityModalOpen] = useState(false);
-  const [availableIcus, setAvailableIcus] = useState(5);
-  const [availableBeds, setAvailableBeds] = useState(20);
-  const [availableAmbulances, setAvailableAmbulances] = useState(3);
+  const [editIcus, setEditIcus] = useState(0);
+  const [editAmbulances, setEditAmbulances] = useState(0);
+  const [editCapacity, setEditCapacity] = useState(0);
 
-  const fetchHospitalData = async () => {
-    setIsLoading(true);
+  const loadHospitalData = useCallback(async () => {
     try {
-      const myHosp = await hospitalApi.getMyHospital();
-      setHospital(myHosp);
-      setAvailableIcus(myHosp.availableIcus);
-      setAvailableBeds(myHosp.emergencyCapacity);
-      setAvailableAmbulances(myHosp.availableAmbulances);
+      const myHospital = await hospitalApi.getMyHospital();
+      setHospital(myHospital);
+      setLoadError(null);
 
-      if (myHosp.id) {
-        const hospIncidents = await hospitalApi.getHospitalEmergencies(myHosp.id);
-        setIncidents(hospIncidents);
-      }
-    } catch (err) {
-      console.error('Failed to load hospital emergencies:', err);
+      const list: EmergencyIncident[] = await hospitalApi.getHospitalEmergencies(myHospital.id);
+      setEmergencies(list);
+      setSelectedIncident((prev) => {
+        if (!prev) return list[0] || null;
+        return list.find((item) => item.id === prev.id) || list[0] || null;
+      });
+    } catch (err: any) {
+      console.error('Failed to load hospital command dashboard:', err);
+      setLoadError(
+        err.response?.data?.message ||
+          'Unable to load assigned hospital profile. Verify your staff account assignment.'
+      );
     } finally {
       setIsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchHospitalData();
-    const interval = setInterval(fetchHospitalData, 10000); // 10s live poll
-    return () => clearInterval(interval);
   }, []);
 
-  const handleAcknowledge = async (incidentId: string, action: 'ACKNOWLEDGE' | 'ACCEPT') => {
-    if (!hospital) return;
-    try {
-      const updated = await hospitalApi.acknowledgeIncident(hospital.id, incidentId, action);
-      setIncidents((prev) => prev.map((i) => (i.id === incidentId ? updated : i)));
-      if (selectedIncident?.id === incidentId) {
-        setSelectedIncident(updated);
-      }
-    } catch (err) {
-      console.error('Acknowledgement failed:', err);
-    }
-  };
+  useEffect(() => {
+    loadHospitalData();
+    const interval = setInterval(loadHospitalData, 10000);
+    return () => clearInterval(interval);
+  }, [loadHospitalData]);
 
-  const handleDeclineConfirm = async () => {
-    if (!hospital || !selectedIncident) return;
+  const handleAcknowledge = async (
+    incidentId: string,
+    action: 'ACKNOWLEDGE' | 'ACCEPT' | 'DECLINE',
+    reason?: string
+  ) => {
+    if (!hospital) return;
+    setIsSubmittingAction(true);
     try {
-      const updated = await hospitalApi.acknowledgeIncident(
-        hospital.id,
-        selectedIncident.id,
-        'DECLINE',
-        declineReason
-      );
-      setIncidents((prev) => prev.map((i) => (i.id === selectedIncident.id ? updated : i)));
-      setSelectedIncident(null);
+      await hospitalApi.acknowledgeIncident(hospital.id, incidentId, action, reason);
+      await loadHospitalData();
       setDeclineModalOpen(false);
+      setDeclineTargetId(null);
     } catch (err) {
-      console.error('Decline failed:', err);
+      console.error('Failed to update hospital acknowledgement:', err);
+    } finally {
+      setIsSubmittingAction(false);
     }
   };
 
-  const handlePreparationUpdate = async (incidentId: string, status: string) => {
+  const handleUpdatePrep = async (incidentId: string, status: string) => {
     if (!hospital) return;
+    setIsSubmittingAction(true);
     try {
-      const updated = await hospitalApi.updatePreparationStatus(hospital.id, incidentId, status);
-      setIncidents((prev) => prev.map((i) => (i.id === incidentId ? updated : i)));
-      if (selectedIncident?.id === incidentId) {
-        setSelectedIncident(updated);
-      }
+      await hospitalApi.updatePreparationStatus(hospital.id, incidentId, status);
+      await loadHospitalData();
     } catch (err) {
-      console.error('Preparation status update failed:', err);
+      console.error('Failed to update trauma bay preparation:', err);
+    } finally {
+      setIsSubmittingAction(false);
     }
   };
 
-  const handleCapacitySave = async (e: React.FormEvent) => {
+  const openCapacityModal = () => {
+    if (!hospital) return;
+    setEditIcus(hospital.availableIcus);
+    setEditAmbulances(hospital.availableAmbulances);
+    setEditCapacity(hospital.emergencyCapacity);
+    setCapacityModalOpen(true);
+  };
+
+  const handleSaveCapacity = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hospital) return;
+    setIsSubmittingAction(true);
     try {
-      const updated = await hospitalApi.updateHospital(hospital.id, {
-        emergencyCapacity: availableBeds,
-        availableIcus: availableIcus,
-        availableAmbulances: availableAmbulances,
+      await hospitalApi.updateHospital(hospital.id, {
+        availableIcus: editIcus,
+        availableAmbulances: editAmbulances,
+        emergencyCapacity: editCapacity,
       });
-      setHospital(updated);
       setCapacityModalOpen(false);
+      await loadHospitalData();
     } catch (err) {
-      console.error('Failed to update capacity:', err);
+      console.error('Failed to update hospital capacity:', err);
+    } finally {
+      setIsSubmittingAction(false);
     }
   };
 
-  const pendingCount = incidents.filter(
-    (i) => i.status !== 'RESOLVED' && i.status !== 'CANCELLED' && (!i.hospitalAcknowledgement || i.hospitalAcknowledgement === 'PENDING')
+  const pendingAckCount = emergencies.filter(
+    (e) =>
+      !e.hospitalAcknowledgement ||
+      e.hospitalAcknowledgement === 'PENDING' ||
+      e.status === 'HOSPITAL_NOTIFIED'
+  ).length;
+  const acceptedCount = emergencies.filter(
+    (e) =>
+      e.hospitalAcknowledgement === 'ACCEPTED' ||
+      e.status === 'HOSPITAL_ACCEPTED' ||
+      e.status === 'AMBULANCE_DISPATCHED'
   ).length;
 
-  const acceptedCount = incidents.filter(
-    (i) => i.hospitalAcknowledgement === 'ACCEPTED' && i.status !== 'RESOLVED' && i.status !== 'CANCELLED'
-  ).length;
+  const currentPrepIdx = selectedIncident
+    ? PREP_MILESTONES.findIndex((m) => m.code === selectedIncident.hospitalPreparationStatus)
+    : -1;
+
+  if (isLoading && !hospital && !loadError) {
+    return <LoadingState message="Synchronizing hospital intake desk..." />;
+  }
 
   return (
     <div className="space-y-6">
-      {/* Hospital Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xs transition-colors">
-        <div className="flex items-center gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400 border border-blue-200 dark:border-blue-800/40">
-            <Building2 className="h-6 w-6" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-                {hospital?.name || 'Partner Emergency Hospital'}
-              </h1>
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                TRAUMA CENTER ONLINE
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2">
-              <MapPin className="h-3.5 w-3.5 text-slate-400" />
-              <span>{hospital?.address || 'Address unavailable'}</span>
-              <span className="text-slate-300 dark:text-slate-600">·</span>
-              <Phone className="h-3.5 w-3.5 text-slate-400" />
-              <span>{hospital?.phoneNumber || 'Phone unavailable'}</span>
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={fetchHospitalData}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 transition-colors"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Sync</span>
-          </button>
-          <button
-            onClick={() => setCapacityModalOpen(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700 transition-colors"
-          >
-            <Edit2 className="h-3.5 w-3.5" />
-            <span>Update Bed & ICU Capacity</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Hospital Status Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 border-l-4 border-l-red-500 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Pending Ack
+      <PageHeader
+        title={hospital?.name || 'Hospital Emergency Command'}
+        description={
+          hospital
+            ? `${hospital.address} · Emergency Desk: ${hospital.phoneNumber}`
+            : `Signed in as ${user?.fullName || 'Hospital Staff'}`
+        }
+        icon={<Building2 className="h-5 w-5 text-[#2563EB]" />}
+        badge={
+          hospital && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+              ER Intake Active
             </span>
-            <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400 animate-pulse" />
-          </div>
-          <p className="text-2xl font-bold text-red-600 dark:text-red-400 mt-2">{pendingCount}</p>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">Awaiting hospital triage</span>
-        </div>
+          )
+        }
+        actions={
+          <>
+            <SecondaryButton
+              size="sm"
+              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              onClick={loadHospitalData}
+            >
+              Sync Feed
+            </SecondaryButton>
+            {hospital && (
+              <PrimaryButton
+                size="sm"
+                leftIcon={<Edit className="h-3.5 w-3.5" />}
+                onClick={openCapacityModal}
+              >
+                Update Bed & ICU Capacity
+              </PrimaryButton>
+            )}
+          </>
+        }
+      />
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 border-l-4 border-l-blue-600 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Accepted Cases
-            </span>
-            <HeartPulse className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-          </div>
-          <p className="text-2xl font-bold text-blue-600 dark:text-blue-400 mt-2">{acceptedCount}</p>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">En route / preparing bay</span>
-        </div>
+      {loadError && (
+        <ErrorState
+          title="Hospital Command Sync Notice"
+          message={loadError}
+          onRetry={loadHospitalData}
+        />
+      )}
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 border-l-4 border-l-emerald-600 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Available ICUs
-            </span>
-            <Bed className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-          </div>
-          <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-2">
-            {hospital?.availableIcus ?? 0}
-          </p>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">of {hospital?.emergencyCapacity ?? 0} total beds</span>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 border-l-4 border-l-amber-500 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Hospital Ambulances
-            </span>
-            <Ambulance className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-          </div>
-          <p className="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-2">
-            {hospital?.availableAmbulances ?? 0}
-          </p>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">Units ready for dispatch</span>
-        </div>
-      </div>
-
-      {/* Interactive OpenStreetMap: Live Emergency & Trauma Center Radar */}
-      <div className="space-y-2">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Radio className="h-4 w-4 text-red-600 animate-pulse" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Live Trauma Triage Map (OpenStreetMap)
-            </h3>
-          </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            {incidents.filter((i) => i.latitude && i.longitude).length} active casualties plotted on map
-          </span>
-        </div>
-
-        <LiveEmergencyMap
-          incidents={incidents}
-          hospitals={hospital ? [hospital] : []}
-          height="380px"
-          initialCenter={
-            selectedIncident?.latitude && selectedIncident?.longitude
-              ? [selectedIncident.latitude, selectedIncident.longitude]
-              : hospital?.latitude && hospital?.longitude
-              ? [hospital.latitude, hospital.longitude]
-              : [OSM_TEST_LOCATION.lat, OSM_TEST_LOCATION.lng]
-          }
-          initialZoom={OSM_TEST_LOCATION.zoom}
-          onSelectIncident={(inc) => setSelectedIncident(inc)}
+      {/* Hospital KPI Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Pending Acknowledgement"
+          value={pendingAckCount}
+          subtitle="Awaiting triage confirmation"
+          icon={Radio}
+          color="red"
+        />
+        <StatCard
+          title="Accepted Incoming Cases"
+          value={acceptedCount}
+          subtitle="Active ER trauma intakes"
+          icon={ClipboardCheck}
+          color="green"
+        />
+        <StatCard
+          title="Available ICUs"
+          value={hospital ? `${hospital.availableIcus} / ${hospital.emergencyCapacity}` : '--'}
+          subtitle="Critical care capacity"
+          icon={BedDouble}
+          color="blue"
+        />
+        <StatCard
+          title="Hospital Ambulances"
+          value={hospital?.availableAmbulances ?? '--'}
+          subtitle="Stationed ALS/BLS fleet"
+          icon={AmbulanceIcon}
+          color="amber"
         />
       </div>
 
-      {/* Main Grid: Incoming Alerts + Patient Care Preparation Detail */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Alerts List */}
-        <div className="lg:col-span-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold tracking-wider uppercase text-slate-700 dark:text-slate-300">
-              Assigned Emergency Alerts ({incidents.length})
+      {/* Interactive Hospital Spatial Overview */}
+      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
+              Hospital Perimeter & Inbound Emergency Map
             </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">Select alert to manage trauma workflow</span>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Live locations of inbound emergency alerts and partner ambulances around your facility.
+            </p>
+          </div>
+        </div>
+        <LiveEmergencyMap
+          incidents={emergencies}
+          hospitals={hospital ? [hospital] : []}
+          initialCenter={
+            hospital ? [hospital.latitude, hospital.longitude] : [VVIT_CAMPUS.lat, VVIT_CAMPUS.lng]
+          }
+          height="360px"
+          onSelectIncident={(inc) => setSelectedIncident(inc)}
+        />
+      </section>
+
+      {/* Incoming Triage Queue + Preparation Dossier Split */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left: Incoming Cases List */}
+        <div className="lg:col-span-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              Incoming Emergency Feed ({emergencies.length})
+            </h2>
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              Select a case to manage intake
+            </span>
           </div>
 
-          {incidents.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center bg-white dark:bg-slate-900">
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                No active emergency cases assigned to this facility.
-              </p>
-            </div>
+          {emergencies.length === 0 ? (
+            <EmptyState
+              icon={<Radio className="h-5 w-5" />}
+              title="No active hospital emergencies"
+              description="Inbound cases routed to your trauma facility will appear here immediately."
+            />
           ) : (
             <div className="space-y-3">
-              {incidents.map((inc) => {
+              {emergencies.map((inc) => {
                 const isSelected = selectedIncident?.id === inc.id;
-                const isPending = !inc.hospitalAcknowledgement || inc.hospitalAcknowledgement === 'PENDING';
+                const isPendingAck =
+                  !inc.hospitalAcknowledgement ||
+                  inc.hospitalAcknowledgement === 'PENDING' ||
+                  inc.status === 'HOSPITAL_NOTIFIED';
+
                 return (
                   <div
                     key={inc.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedIncident(inc)}
-                    className={`rounded-2xl border p-4 cursor-pointer transition-all ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedIncident(inc);
+                      }
+                    }}
+                    className={cn(
+                      'rounded-xl border p-4 space-y-3 transition-colors cursor-pointer bg-[var(--bg-surface)]',
                       isSelected
-                        ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 ring-2 ring-blue-500/20 shadow-xs'
-                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300'
-                    }`}
+                        ? 'border-[#2563EB] ring-2 ring-[#2563EB]/15'
+                        : 'border-[var(--border-color)] hover:border-[var(--border-strong)]'
+                    )}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">
-                          {inc.id.substring(0, 10)}
-                        </span>
-                        <Badge status={inc.source} variant="source" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
+                            #{inc.id.slice(0, 10)}
+                          </span>
+                          <StatusBadge status={inc.source} variant="source" />
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-[var(--text-primary)] truncate">
+                          {inc.patientName || 'Unidentified Patient'}
+                        </p>
                       </div>
-                      <Badge status={inc.status} />
+                      <StatusBadge status={inc.status} />
                     </div>
 
-                    <div className="mt-2 text-xs space-y-1">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100">{inc.detectionReason}</p>
-                      <p className="text-slate-500 dark:text-slate-400">
-                        Patient: <strong className="text-slate-800 dark:text-slate-200">{inc.patientName || 'Citizen User'}</strong> · Blood:{' '}
-                        <strong className="text-emerald-600 dark:text-emerald-400">{inc.bloodGroup || 'Unknown'}</strong>
-                      </p>
-                    </div>
+                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                      {inc.detectionReason || 'Emergency dispatch assigned to facility.'}
+                    </p>
 
-                    <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                      <span className="text-[11px] text-slate-400">
-                        Ack: <strong className={inc.hospitalAcknowledgement === 'ACCEPTED' ? 'text-emerald-600' : 'text-amber-600'}>
-                          {inc.hospitalAcknowledgement || 'PENDING'}
-                        </strong>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-color)]">
+                      <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 font-mono">
+                        <Clock className="h-3 w-3" />
+                        {new Date(inc.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
                       </span>
 
-                      {isPending && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleAcknowledge(inc.id, 'ACCEPT');
-                            }}
-                            className="rounded-lg bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-700 shadow-xs"
+                      {isPendingAck && (
+                        <div
+                          className="flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <PrimaryButton
+                            size="sm"
+                            variant="success"
+                            onClick={() => handleAcknowledge(inc.id, 'ACCEPT')}
+                            leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
                           >
                             Accept Case
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedIncident(inc);
+                          </PrimaryButton>
+                          <SecondaryButton
+                            size="sm"
+                            tone="danger"
+                            onClick={() => {
+                              setDeclineTargetId(inc.id);
                               setDeclineModalOpen(true);
                             }}
-                            className="rounded-lg border border-rose-300 dark:border-rose-800 px-2.5 py-1 text-xs font-bold text-rose-700 dark:text-rose-400 hover:bg-rose-50"
+                            leftIcon={<XCircle className="h-3.5 w-3.5" />}
                           >
                             Decline
-                          </button>
+                          </SecondaryButton>
                         </div>
                       )}
                     </div>
@@ -351,83 +386,147 @@ export const HospitalDashboardPage: React.FC = () => {
           )}
         </div>
 
-        {/* Selected Incident Preparation Dossier */}
-        <div className="lg:col-span-6 space-y-4">
-          <h2 className="text-xs font-bold tracking-wider uppercase text-slate-700 dark:text-slate-300">
-            Trauma Ward Preparation & Intake Details
-          </h2>
-
+        {/* Right: Selected Patient Triage & Trauma Bay Preparation */}
+        <div className="lg:col-span-7">
           {selectedIncident ? (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-xs transition-colors">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--border-color)]">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Case #{selectedIncident.id.slice(0, 12)}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-bold text-[#2563EB] dark:text-[#38BDF8]">
+                      CASE #{selectedIncident.id.slice(0, 12)}
+                    </span>
+                    <StatusBadge status={selectedIncident.status} />
+                  </div>
+                  <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] mt-1">
+                    {selectedIncident.patientName || 'Incoming Emergency Patient'}
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    Dispatched at {new Date(selectedIncident.createdAt).toLocaleTimeString()}
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                    {selectedIncident.detectionReason}
                   </p>
                 </div>
-                <Badge status={selectedIncident.hospitalAcknowledgement || 'PENDING'} />
+
+                {selectedIncident.hospitalAcknowledgement !== 'ACCEPTED' && (
+                  <div className="flex items-center gap-2">
+                    <PrimaryButton
+                      size="sm"
+                      variant="success"
+                      isLoading={isSubmittingAction}
+                      onClick={() => handleAcknowledge(selectedIncident.id, 'ACCEPT')}
+                    >
+                      Accept Intake
+                    </PrimaryButton>
+                    <SecondaryButton
+                      size="sm"
+                      tone="danger"
+                      onClick={() => {
+                        setDeclineTargetId(selectedIncident.id);
+                        setDeclineModalOpen(true);
+                      }}
+                    >
+                      Decline
+                    </SecondaryButton>
+                  </div>
+                )}
               </div>
 
-              {/* Patient Clinical Info */}
-              <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 dark:bg-slate-950/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div>
-                  <span className="text-slate-500 block text-[10px]">Patient Name</span>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    {selectedIncident.patientName || 'Unidentified Patient'}
+              {selectedIncident.hospitalDeclineReason && (
+                <EmergencyAlertBanner
+                  tone="warning"
+                  badgeText="DECLINED"
+                  title="Case declined by hospital intake"
+                  description={selectedIncident.hospitalDeclineReason}
+                />
+              )}
+
+              {/* Clinical Handover Dossier */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)] block">
+                    Blood Group
                   </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block text-[10px]">Blood Group</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                  <span className="mt-1 inline-flex items-center gap-1 text-sm font-bold text-[#DC2626] dark:text-rose-300">
+                    <Heart className="h-3.5 w-3.5" />
                     {selectedIncident.bloodGroup || 'Unknown'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-500 block text-[10px]">Allergies</span>
-                  <span className="font-semibold text-rose-600 dark:text-rose-400">
+
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)] block">
+                    Allergies
+                  </span>
+                  <span className="mt-1 font-semibold text-[#DC2626] dark:text-rose-300 block">
                     {selectedIncident.allergies || 'None recorded'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-500 block text-[10px]">Medical History</span>
-                  <span className="text-slate-800 dark:text-slate-200">
+
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)] block">
+                    Conditions
+                  </span>
+                  <span className="mt-1 font-medium text-[var(--text-primary)] block">
                     {selectedIncident.medicalConditions || 'None recorded'}
                   </span>
                 </div>
+
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)] block">
+                    Patient Phone
+                  </span>
+                  {selectedIncident.patientPhone ? (
+                    <a
+                      href={`tel:${selectedIncident.patientPhone}`}
+                      className="mt-1 font-semibold text-[#2563EB] dark:text-[#38BDF8] hover:underline flex items-center gap-1 font-mono"
+                    >
+                      <Phone className="h-3 w-3" />
+                      {selectedIncident.patientPhone}
+                    </a>
+                  ) : (
+                    <span className="mt-1 text-[var(--text-secondary)] block">Unlisted</span>
+                  )}
+                </div>
               </div>
 
-              {/* Emergency Department Preparation Milestones */}
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
-                  Emergency Department Preparation Progress
-                </label>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  {[
-                    { key: 'PREPARATION_STARTED', label: 'Preparation Started' },
-                    { key: 'TRAUMA_NOTIFIED', label: 'Trauma Team Notified' },
-                    { key: 'RESOURCES_PREPARED', label: 'ICU Bay Ready' },
-                    { key: 'PATIENT_EXPECTED', label: 'Patient Inbound' },
-                    { key: 'PATIENT_ARRIVED', label: 'Patient Arrived' },
-                    { key: 'ADMITTED', label: 'Admitted to Ward' },
-                  ].map((step) => {
-                    const isCurrent = selectedIncident.hospitalPreparationStatus === step.key;
+              {/* 6-Stage Trauma Preparation Milestones */}
+              <div className="space-y-3 pt-2 border-t border-[var(--border-color)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                      ER & Trauma Bay Preparation Pipeline
+                    </h4>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      Click any readiness stage to update live hospital coordination status
+                    </p>
+                  </div>
+                  {selectedIncident.hospitalPreparationStatus && (
+                    <StatusBadge status={selectedIncident.hospitalPreparationStatus} />
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {PREP_MILESTONES.map((step, idx) => {
+                    const isCurrent = currentPrepIdx === idx;
+                    const isCompleted = currentPrepIdx > idx;
+
                     return (
                       <button
-                        key={step.key}
-                        onClick={() => handlePreparationUpdate(selectedIncident.id, step.key)}
-                        className={`p-2.5 rounded-xl text-left border font-semibold text-xs transition-all ${
+                        key={step.code}
+                        type="button"
+                        disabled={isSubmittingAction}
+                        onClick={() => handleUpdatePrep(selectedIncident.id, step.code)}
+                        className={cn(
+                          'rounded-lg border p-3 text-left transition-colors disabled:opacity-50',
                           isCurrent
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                            : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                        }`}
+                            ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                            : isCompleted
+                            ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-200'
+                            : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                        )}
                       >
-                        <div className="flex items-center justify-between">
-                          <span>{step.label}</span>
-                          {isCurrent && <CheckCircle2 className="h-3.5 w-3.5 text-white" />}
+                        <div className="text-[10px] font-semibold uppercase tracking-wider opacity-80">
+                          Stage {idx + 1}
                         </div>
+                        <div className="text-xs font-bold mt-0.5 leading-snug">{step.label}</div>
                       </button>
                     );
                   })}
@@ -435,124 +534,115 @@ export const HospitalDashboardPage: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center bg-white dark:bg-slate-900">
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                Select an incoming alert from the queue to view clinical details and update trauma preparation.
-              </p>
-            </div>
+            <EmptyState
+              icon={<ShieldAlert className="h-5 w-5" />}
+              title="Select an emergency case"
+              description="Choose any incident from the incoming feed on the left to inspect patient health data and update ER trauma readiness."
+              className="h-full min-h-[320px]"
+            />
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Decline Reason Modal */}
-      <Modal
-        isOpen={declineModalOpen}
-        onClose={() => setDeclineModalOpen(false)}
-        title="Decline Emergency Case"
-        subtitle="Provide reason so the emergency grid can immediately reroute the patient"
-        maxWidth="md"
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
-              Reason for Declining
-            </label>
-            <select
-              value={declineReason}
-              onChange={(e) => setDeclineReason(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
-            >
-              <option value="No ICU beds currently available">No ICU beds currently available</option>
-              <option value="Trauma bay at maximum capacity">Trauma bay at maximum capacity</option>
-              <option value="Specialized neuro/cardiac surgical team unavailable">Specialized surgical team unavailable</option>
-              <option value="Reroute recommended to tertiary AIIMS center">Reroute recommended to AIIMS</option>
-            </select>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              onClick={() => setDeclineModalOpen(false)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleDeclineConfirm}
-              className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
-            >
-              Confirm Decline & Reroute
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Capacity Update Modal */}
+      {/* Update Capacity Modal */}
       <Modal
         isOpen={capacityModalOpen}
         onClose={() => setCapacityModalOpen(false)}
-        title="Update Emergency Hospital Readiness"
-        subtitle="Keep available bed and fleet counts updated for live emergency routing"
-        maxWidth="md"
+        title="Update Bed & ICU Capacity"
+        subtitle={hospital?.name}
+        maxWidth="sm"
       >
-        <form onSubmit={handleCapacitySave} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Available ICU Beds
-            </label>
-            <input
+        <form onSubmit={handleSaveCapacity} className="space-y-4">
+          <FormField label="Available ICU Beds" htmlFor="editIcus" required>
+            <FormInput
+              id="editIcus"
               type="number"
-              min="0"
-              value={availableIcus}
-              onChange={(e) => setAvailableIcus(parseInt(e.target.value) || 0)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              min={0}
+              value={editIcus}
+              onChange={(e) => setEditIcus(parseInt(e.target.value, 10) || 0)}
               required
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Total Emergency Bed Capacity
-            </label>
-            <input
+          <FormField label="Available Hospital Ambulances" htmlFor="editAmbulances" required>
+            <FormInput
+              id="editAmbulances"
               type="number"
-              min="0"
-              value={availableBeds}
-              onChange={(e) => setAvailableBeds(parseInt(e.target.value) || 0)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              min={0}
+              value={editAmbulances}
+              onChange={(e) => setEditAmbulances(parseInt(e.target.value, 10) || 0)}
               required
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Available Response Ambulances
-            </label>
-            <input
+          <FormField label="Total Emergency Capacity" htmlFor="editTotalCap" required>
+            <FormInput
+              id="editTotalCap"
               type="number"
-              min="0"
-              value={availableAmbulances}
-              onChange={(e) => setAvailableAmbulances(parseInt(e.target.value) || 0)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              min={0}
+              value={editCapacity}
+              onChange={(e) => setEditCapacity(parseInt(e.target.value, 10) || 0)}
               required
             />
-          </div>
+          </FormField>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setCapacityModalOpen(false)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300"
-            >
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-color)]">
+            <SecondaryButton size="sm" onClick={() => setCapacityModalOpen(false)}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
-            >
+            </SecondaryButton>
+            <PrimaryButton type="submit" size="sm" isLoading={isSubmittingAction}>
               Save Capacity
-            </button>
+            </PrimaryButton>
           </div>
         </form>
+      </Modal>
+
+      {/* Decline Case Reason Modal */}
+      <Modal
+        isOpen={declineModalOpen}
+        onClose={() => setDeclineModalOpen(false)}
+        title="Decline Emergency Transfer"
+        subtitle="Specify reason so dispatch can immediately re-route the patient."
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <FormField label="Decline Reason" htmlFor="declineReason">
+            <FormSelect
+              id="declineReason"
+              value={declineReason}
+              onChange={(e) => setDeclineReason(e.target.value)}
+            >
+              <option value="No ICU Beds Currently Available">
+                No ICU Beds Currently Available
+              </option>
+              <option value="Trauma Surgical Suite Occupied">
+                Trauma Surgical Suite Occupied
+              </option>
+              <option value="Specialty Trauma Surgeon Unavailable">
+                Specialty Trauma Surgeon Unavailable
+              </option>
+              <option value="Hospital Emergency Diversion Active">
+                Hospital Emergency Diversion Active
+              </option>
+            </FormSelect>
+          </FormField>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-color)]">
+            <SecondaryButton size="sm" onClick={() => setDeclineModalOpen(false)}>
+              Back
+            </SecondaryButton>
+            <PrimaryButton
+              size="sm"
+              variant="danger"
+              isLoading={isSubmittingAction}
+              onClick={() =>
+                declineTargetId && handleAcknowledge(declineTargetId, 'DECLINE', declineReason)
+              }
+            >
+              Confirm Decline
+            </PrimaryButton>
+          </div>
+        </div>
       </Modal>
     </div>
   );

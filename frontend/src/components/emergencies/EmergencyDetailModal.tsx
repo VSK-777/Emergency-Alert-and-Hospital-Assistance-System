@@ -1,29 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  Building2,
+  CheckCircle2,
+  Cpu,
+  Heart,
+  MapPin,
+  Phone,
+  Sparkles,
+  UserCheck,
+  XCircle,
+} from 'lucide-react';
 import { Modal } from '../common/Modal';
-import { Badge } from '../common/Badge';
-import type { EmergencyIncident, Hospital, Responder, Ambulance, IncidentStatus, AiTriageResponse } from '../../types';
+import { StatusBadge } from '../common/Badge';
+import type {
+  AiTriageResponse,
+  EmergencyIncident,
+  Hospital,
+  IncidentStatus,
+  Responder,
+} from '../../types';
 import { useEmergencyStore } from '../../store/emergencyStore';
 import { hospitalApi } from '../../api/hospitals';
 import { responderApi } from '../../api/responders';
 import { ambulanceApi } from '../../api/ambulances';
 import { aiApi } from '../../api/ai';
 import {
-  AlertTriangle,
-  Cpu,
-  MapPin,
-  Heart,
-  Building2,
-  UserCheck,
-  Ambulance as AmbulanceIcon,
-  Sparkles,
-  CheckCircle2,
-  XCircle,
-  FileCheck,
-  Radio,
-  Activity,
-  Phone,
-  ShieldAlert,
-} from 'lucide-react';
+  ConfirmationDialog,
+  FormField,
+  FormSelect,
+  PrimaryButton,
+  SecondaryButton,
+} from '../ui';
 
 interface EmergencyDetailModalProps {
   incident: EmergencyIncident | null;
@@ -39,43 +46,39 @@ export const EmergencyDetailModal: React.FC<EmergencyDetailModalProps> = ({
   const { updateStatus, cancelIncident } = useEmergencyStore();
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [responders, setResponders] = useState<Responder[]>([]);
-  const [ambulances, setAmbulances] = useState<Ambulance[]>([]);
   const [selectedHospitalId, setSelectedHospitalId] = useState<number | undefined>(
     incident?.assignedHospitalId
   );
   const [selectedResponderId, setSelectedResponderId] = useState<number | undefined>(
     incident?.assignedResponderId
   );
-  const [selectedAmbulanceId, setSelectedAmbulanceId] = useState<number | undefined>(
-    incident?.assignedAmbulanceId
-  );
   const [isUpdating, setIsUpdating] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
-  // AI Triage State
   const [aiTriage, setAiTriage] = useState<AiTriageResponse | null>(null);
   const [isLoadingAi, setIsLoadingAi] = useState(false);
 
-  const isEsp32Source = incident?.source === 'ESP32_HARDWARE' || incident?.source === 'ESP32_TRIAGE';
+  const isEsp32Source =
+    incident?.source === 'ESP32_HARDWARE' || incident?.source === 'ESP32_TRIAGE';
+
   const parsedTelemetry = React.useMemo(() => {
-    if (!incident?.detectionEvent?.rawTelemetryJson) return null;
+    const raw = incident?.detectionEvent?.rawTelemetryJson;
+    if (!raw) return null;
     try {
-      return JSON.parse(incident.detectionEvent.rawTelemetryJson);
+      return JSON.parse(raw);
     } catch {
       return null;
     }
-  }, [incident?.detectionEvent?.rawTelemetryJson]);
+  }, [incident]);
 
   useEffect(() => {
     if (isOpen && incident) {
       setSelectedHospitalId(incident.assignedHospitalId);
       setSelectedResponderId(incident.assignedResponderId);
-      setSelectedAmbulanceId(incident.assignedAmbulanceId);
       setAiTriage(null);
 
-      // Fetch directory data
-      hospitalApi.getHospitals(incident.latitude, incident.longitude).then(setHospitals);
-      responderApi.getResponders(incident.latitude, incident.longitude).then(setResponders);
-      ambulanceApi.getAmbulances().then(setAmbulances);
+      hospitalApi.getHospitals(incident.latitude, incident.longitude).then(setHospitals).catch(() => {});
+      responderApi.getResponders(incident.latitude, incident.longitude).then(setResponders).catch(() => {});
     }
   }, [isOpen, incident]);
 
@@ -85,24 +88,24 @@ export const EmergencyDetailModal: React.FC<EmergencyDetailModalProps> = ({
     setIsUpdating(true);
     try {
       await updateStatus(incident.id, newStatus, selectedHospitalId, selectedResponderId);
-
-      // If ambulance was selected, update its status
-      if (selectedAmbulanceId && newStatus === 'DISPATCHED') {
-        await ambulanceApi.updateStatus(selectedAmbulanceId, 'EN_ROUTE', incident.id);
+      if (incident.assignedAmbulanceId && newStatus === 'DISPATCHED') {
+        await ambulanceApi.updateStatus(incident.assignedAmbulanceId, 'EN_ROUTE', incident.id);
       }
-      setIsUpdating(false);
     } catch (e) {
       console.error(e);
+    } finally {
       setIsUpdating(false);
     }
   };
 
-  const handleCancel = async () => {
-    if (confirm('Are you sure you want to mark this emergency as CANCELLED (False Alarm)?')) {
-      setIsUpdating(true);
+  const handleConfirmCancel = async () => {
+    setIsUpdating(true);
+    try {
       await cancelIncident(incident.id);
-      setIsUpdating(false);
+      setConfirmCancelOpen(false);
       onClose();
+    } finally {
+      setIsUpdating(false);
     }
   };
 
@@ -127,297 +130,352 @@ export const EmergencyDetailModal: React.FC<EmergencyDetailModalProps> = ({
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      title={`Emergency Incident Dossier — ${incident.id.slice(0, 12)}`}
-      subtitle={`Created at ${new Date(incident.createdAt).toLocaleString()}`}
-      maxWidth="2xl"
-    >
-      <div className="space-y-4 text-slate-800 dark:text-slate-200">
-        {/* Status & Priority Ribbon */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200 dark:border-slate-700/80">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">State:</span>
-            <Badge status={incident.status} />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">Source:</span>
-            <Badge status={incident.source} variant="source" />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">Score:</span>
-            <span className="rounded-full bg-slate-200 dark:bg-slate-700 px-2 py-0.5 text-xs font-bold font-mono">
-              {incident.detectionScore ? `${(incident.detectionScore * 100).toFixed(0)}%` : 'Verified'}
-            </span>
-          </div>
-        </div>
-
-        {/* Patient / Victim Clinical Profile */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs">
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2 mb-3">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
-              <Heart className="h-4 w-4" />
-              Patient Identity & Medical Parameters
+    <>
+      <Modal
+        isOpen={isOpen}
+        onClose={onClose}
+        title={`Emergency Incident Dossier — #${incident.id.slice(0, 12)}`}
+        subtitle={`Created ${new Date(incident.createdAt).toLocaleString()}`}
+        maxWidth="xl"
+      >
+        <div className="space-y-4">
+          {/* Status & Source Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-4 py-3 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-[var(--text-secondary)] uppercase text-[11px]">
+                State:
+              </span>
+              <StatusBadge status={incident.status} />
             </div>
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Verified Emergency Record
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-[var(--text-secondary)] uppercase text-[11px]">
+                Source:
+              </span>
+              <StatusBadge status={incident.source} variant="source" />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-[var(--text-secondary)] uppercase text-[11px]">
+                Confidence:
+              </span>
+              <span className="rounded border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono font-bold text-[var(--text-primary)] tabular-nums">
+                {incident.detectionScore
+                  ? `${(incident.detectionScore * 100).toFixed(0)}%`
+                  : 'Verified'}
+              </span>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Victim Full Name</span>
-              <p className="text-xs font-bold text-slate-900 dark:text-white">
-                {incident.patientName || 'Unidentified Patient'}
-              </p>
+          {/* Patient Clinical Record */}
+          <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#DC2626] dark:text-rose-400 flex items-center gap-1.5">
+                <Heart className="h-3.5 w-3.5" />
+                Patient Identity & Clinical Parameters
+              </h4>
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Emergency Record
+              </span>
             </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Blood Group</span>
-              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">{incident.bloodGroup || 'Unknown'}</p>
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Contact Number</span>
-              <p className="text-xs font-mono text-slate-700 dark:text-slate-200 flex items-center gap-1">
-                <Phone className="h-3 w-3 text-slate-400" />
-                {incident.patientPhone || 'Phone unlisted'}
-              </p>
-            </div>
-          </div>
-          <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Allergies:</span>
-              <p className="text-rose-600 dark:text-rose-300 font-semibold">{incident.allergies || 'None recorded'}</p>
-            </div>
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Pre-existing Medical Conditions:</span>
-              <p className="text-slate-700 dark:text-slate-300 font-medium">{incident.medicalConditions || 'None recorded'}</p>
-            </div>
-          </div>
-        </div>
 
-        {/* ESP32 Hardware / IMU Telemetry (if available) */}
-        {(incident.detectionEvent || isEsp32Source) && (
-          <div className="rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50/50 dark:bg-red-950/20 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
-                <Cpu className="h-4 w-4" />
-                {isEsp32Source ? 'ESP32 Hardware Triage Sensor Telemetry' : 'Hardware IMU Sensor Telemetry'}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <span className="text-[11px] text-[var(--text-secondary)] block">Patient Name</span>
+                <p className="font-bold text-[var(--text-primary)] mt-0.5">
+                  {incident.patientName || 'Unidentified Patient'}
+                </p>
               </div>
-              <div className="flex items-center gap-2">
-                {parsedTelemetry?.is_simulation && (
-                  <span className="text-[10px] font-mono font-bold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-700">
-                    SIMULATED
+              <div>
+                <span className="text-[11px] text-[var(--text-secondary)] block">Blood Group</span>
+                <p className="font-bold text-[#10B981] mt-0.5">
+                  {incident.bloodGroup || 'Unknown'}
+                </p>
+              </div>
+              <div>
+                <span className="text-[11px] text-[var(--text-secondary)] block">Phone</span>
+                <p className="font-mono text-[var(--text-primary)] flex items-center gap-1 mt-0.5">
+                  <Phone className="h-3 w-3 text-[var(--text-secondary)]" />
+                  {incident.patientPhone || 'Unlisted'}
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-[var(--border-color)] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <span className="text-[11px] text-[var(--text-secondary)] block">Allergies</span>
+                <p className="font-semibold text-[#DC2626] dark:text-rose-300 mt-0.5">
+                  {incident.allergies || 'None recorded'}
+                </p>
+              </div>
+              <div>
+                <span className="text-[11px] text-[var(--text-secondary)] block">
+                  Medical Conditions
+                </span>
+                <p className="font-medium text-[var(--text-primary)] mt-0.5">
+                  {incident.medicalConditions || 'None recorded'}
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* ESP32 Sensor Telemetry */}
+          {(incident.detectionEvent || isEsp32Source) && (
+            <section className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#DC2626] dark:text-rose-300 flex items-center gap-1.5">
+                  <Cpu className="h-3.5 w-3.5" />
+                  {isEsp32Source
+                    ? 'ESP32 Hardware Triage Telemetry'
+                    : 'Hardware IMU Sensor Telemetry'}
+                </h4>
+                <div className="flex items-center gap-1.5">
+                  {parsedTelemetry?.is_simulation && (
+                    <span className="rounded border border-amber-300 dark:border-amber-800 bg-amber-100 dark:bg-amber-950/60 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-800 dark:text-amber-300">
+                      SIMULATED
+                    </span>
+                  )}
+                  <span className="rounded border border-rose-200 dark:border-rose-800 bg-[var(--bg-surface)] px-2 py-0.5 text-[10px] font-mono font-semibold text-[#DC2626] dark:text-rose-300">
+                    {isEsp32Source ? 'CSP-Triage-V1 · BLE GATT' : 'IMU Telemetry'}
                   </span>
-                )}
-                <span className="text-[10px] font-mono text-red-700 dark:text-red-300 bg-red-100 dark:bg-red-900/40 px-2 py-0.5 rounded border border-red-200 dark:border-red-800">
-                  {isEsp32Source ? 'CSP-Triage-V1 · BLE GATT' : 'IMU Telemetry'}
-                </span>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
-              <div className="rounded-lg bg-white dark:bg-slate-900 p-2.5 border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Peak Impact</span>
-                <p className="text-base sm:text-lg font-black text-red-600 dark:text-red-400">
-                  {(parsedTelemetry?.peak_impact_g ?? incident.detectionEvent?.accelerationMagnitude)?.toFixed?.(2) ?? '---'} G
-                </p>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-slate-900 p-2.5 border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Stillness</span>
-                <p className="text-base sm:text-lg font-black text-purple-600 dark:text-purple-400">
-                  {(parsedTelemetry?.post_impact_stillness_s ?? incident.detectionEvent?.postImpactInactivitySec) ?? '---'} s
-                </p>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-slate-900 p-2.5 border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">Heart Rate</span>
-                <p className="text-base sm:text-lg font-black text-rose-600 dark:text-rose-400">
-                  {parsedTelemetry?.heart_rate_bpm ? `${parsedTelemetry.heart_rate_bpm} BPM` : '74 BPM'}
-                </p>
-              </div>
-              <div className="rounded-lg bg-white dark:bg-slate-900 p-2.5 border border-slate-200 dark:border-slate-800">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-semibold">SpO2 Level</span>
-                <p className="text-base sm:text-lg font-black text-emerald-600 dark:text-emerald-400">
-                  {parsedTelemetry?.spo2_percent ? `${parsedTelemetry.spo2_percent}%` : '98%'}
-                </p>
-              </div>
-            </div>
-            {parsedTelemetry?.physiological_severity && (
-              <div className="mt-2.5 pt-2 border-t border-red-200/60 dark:border-red-900/40 flex items-center justify-between text-[11px]">
-                <span className="text-slate-600 dark:text-slate-400 font-medium">Physiological Assessment:</span>
-                <span className="font-bold text-red-600 dark:text-red-400 font-mono">
-                  {parsedTelemetry.physiological_severity}
-                </span>
-              </div>
-            )}
-
-            {/* Multi-tier Timestamp Ingestion Provenance */}
-            <div className="mt-3 pt-2.5 border-t border-red-200/60 dark:border-red-900/40 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-              <div>
-                <span className="text-slate-500 dark:text-slate-400 font-medium">Incident Wall-Clock Time:</span>
-                <p className="font-semibold text-slate-800 dark:text-slate-200">
-                  {new Date(incident.createdAt).toLocaleString()}
-                </p>
-              </div>
-              <div>
-                <span className="text-slate-500 dark:text-slate-400 font-medium">Hardware Device Uptime:</span>
-                <p className="font-semibold font-mono text-slate-800 dark:text-slate-200">
-                  {parsedTelemetry?.deviceUptimeSeconds != null
-                    ? `${parsedTelemetry.deviceUptimeSeconds}s (${Math.floor(parsedTelemetry.deviceUptimeSeconds / 60)}m ${parsedTelemetry.deviceUptimeSeconds % 60}s since boot)`
-                    : (parsedTelemetry?.timestamp_seconds != null
-                        ? `${parsedTelemetry.timestamp_seconds}s (${Math.floor(parsedTelemetry.timestamp_seconds / 60)}m ${parsedTelemetry.timestamp_seconds % 60}s since boot)`
-                        : 'Hardware Uptime Preserved')}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* GPS Location & Telemetry */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/60 p-4">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 mb-2">
-            <MapPin className="h-4 w-4" />
-            Location Coordinates
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <p className="font-mono text-slate-700 dark:text-slate-300">
-              Latitude: <strong className="text-slate-900 dark:text-white">{incident.latitude.toFixed(6)}</strong> · Longitude:{' '}
-              <strong className="text-slate-900 dark:text-white">{incident.longitude.toFixed(6)}</strong>
-            </p>
-            <span className="rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 px-2 py-0.5 text-[11px] text-blue-700 dark:text-blue-300 font-mono font-medium">
-              Accuracy: ±{incident.accuracyMeters || 4.5}m
-            </span>
-          </div>
-        </div>
-
-        {/* Coordination & Assignment Controls */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 shadow-xs">
-          <div className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-            Resource Allocation & Dispatch
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            {/* Hospital Selector */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 flex items-center gap-1">
-                <Building2 className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-                Assign Receiving Hospital
-              </label>
-              <select
-                value={selectedHospitalId || ''}
-                onChange={(e) => setSelectedHospitalId(Number(e.target.value) || undefined)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:border-blue-500 focus:outline-none"
-              >
-                <option value="">Auto-Assign / Unassigned</option>
-                {hospitals.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name} ({h.availableIcus} ICUs, {h.availableAmbulances} Amb)
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Responder Selector */}
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1 flex items-center gap-1">
-                <UserCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                Assign Community Responder
-              </label>
-              <select
-                value={selectedResponderId || ''}
-                onChange={(e) => setSelectedResponderId(Number(e.target.value) || undefined)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
-              >
-                <option value="">Auto-Dispatch / Unassigned</option>
-                {responders.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name} ({r.specialization || 'Volunteer'}, {r.isAvailable ? 'Ready' : 'Busy'})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* AI Triage Section */}
-        <div className="rounded-xl border border-purple-200 dark:border-purple-900/40 bg-purple-50/50 dark:bg-purple-950/20 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-700 dark:text-purple-300">
-              <Sparkles className="h-4 w-4" />
-              Gemini AI Clinical Evaluation & Protocol
-            </div>
-            <button
-              onClick={handleRunAiTriage}
-              disabled={isLoadingAi}
-              className="flex items-center gap-1.5 rounded-lg bg-purple-600 px-3 py-1 text-xs font-bold text-white hover:bg-purple-700 disabled:opacity-50 transition-colors"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {isLoadingAi ? 'Evaluating...' : 'Run Gemini Assessment'}
-            </button>
-          </div>
-
-          {aiTriage ? (
-            <div className="space-y-3 pt-2 text-xs">
-              <div className="rounded-lg bg-white dark:bg-slate-900 p-3 border border-purple-200 dark:border-purple-800">
-                <p className="font-semibold text-slate-900 dark:text-white">{aiTriage.summary}</p>
+                </div>
               </div>
 
-              {aiTriage.immediateActionSteps?.length > 0 && (
-                <div>
-                  <h5 className="font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    First-Aid & Responder Protocols:
-                  </h5>
-                  <ul className="list-disc pl-5 space-y-1 text-slate-700 dark:text-slate-300">
-                    {aiTriage.immediateActionSteps.map((step, idx) => (
-                      <li key={idx}>{step}</li>
-                    ))}
-                  </ul>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
+                    Peak Impact
+                  </span>
+                  <p className="text-base font-bold font-mono text-[#DC2626] dark:text-rose-300 tabular-nums mt-0.5">
+                    {(
+                      parsedTelemetry?.peak_impact_g ??
+                      incident.detectionEvent?.accelerationMagnitude
+                    )?.toFixed?.(2) ?? '---'}{' '}
+                    G
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
+                    Stillness
+                  </span>
+                  <p className="text-base font-bold font-mono text-[var(--text-primary)] tabular-nums mt-0.5">
+                    {parsedTelemetry?.post_impact_stillness_s ??
+                      incident.detectionEvent?.postImpactInactivitySec ??
+                      '---'}{' '}
+                    s
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
+                    Heart Rate
+                  </span>
+                  <p className="text-base font-bold font-mono text-[#DC2626] dark:text-rose-300 tabular-nums mt-0.5">
+                    {parsedTelemetry?.heart_rate_bpm
+                      ? `${parsedTelemetry.heart_rate_bpm} BPM`
+                      : '74 BPM'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
+                    SpO2 Level
+                  </span>
+                  <p className="text-base font-bold font-mono text-[#10B981] tabular-nums mt-0.5">
+                    {parsedTelemetry?.spo2_percent ? `${parsedTelemetry.spo2_percent}%` : '98%'}
+                  </p>
+                </div>
+              </div>
+
+              {parsedTelemetry?.physiological_severity && (
+                <div className="flex items-center justify-between pt-2 border-t border-rose-200/70 dark:border-rose-900/50 text-[11px]">
+                  <span className="font-medium text-[var(--text-secondary)]">
+                    Physiological Severity:
+                  </span>
+                  <span className="font-bold font-mono text-[#DC2626] dark:text-rose-300">
+                    {parsedTelemetry.physiological_severity}
+                  </span>
                 </div>
               )}
-            </div>
-          ) : (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Run Gemini AI to generate automated medical protocol suggestions based on patient clinical history.
-            </p>
+
+              <div className="pt-2 border-t border-rose-200/70 dark:border-rose-900/50 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                <div>
+                  <span className="text-[var(--text-secondary)]">Wall-Clock Timestamp:</span>
+                  <p className="font-semibold text-[var(--text-primary)]">
+                    {new Date(incident.createdAt).toLocaleString()}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-[var(--text-secondary)]">Hardware Uptime:</span>
+                  <p className="font-mono font-semibold text-[var(--text-primary)]">
+                    {parsedTelemetry?.deviceUptimeSeconds != null
+                      ? `${parsedTelemetry.deviceUptimeSeconds}s (${Math.floor(
+                          parsedTelemetry.deviceUptimeSeconds / 60
+                        )}m ${parsedTelemetry.deviceUptimeSeconds % 60}s)`
+                      : parsedTelemetry?.timestamp_seconds != null
+                      ? `${parsedTelemetry.timestamp_seconds}s (${Math.floor(
+                          parsedTelemetry.timestamp_seconds / 60
+                        )}m ${parsedTelemetry.timestamp_seconds % 60}s)`
+                      : 'Preserved'}
+                  </p>
+                </div>
+              </div>
+            </section>
           )}
-        </div>
 
-        {/* Operational Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-          <button
-            onClick={handleCancel}
-            disabled={isUpdating}
-            className="flex items-center gap-1.5 rounded-xl border border-rose-300 dark:border-rose-800/80 px-3.5 py-2 text-xs font-bold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-          >
-            <XCircle className="h-4 w-4" />
-            Cancel False Alarm
-          </button>
+          {/* Location Strip */}
+          <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-mono text-[var(--text-primary)]">
+              <MapPin className="h-4 w-4 text-[#2563EB]" />
+              <span>
+                {incident.latitude.toFixed(6)}, {incident.longitude.toFixed(6)}
+              </span>
+            </div>
+            <span className="rounded border border-[var(--border-color)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-mono text-[var(--text-secondary)]">
+              Accuracy: ±{incident.accuracyMeters || 4.5}m
+            </span>
+          </section>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => handleStatusChange('ACKNOWLEDGED')}
+          {/* Resource Dispatch Selectors */}
+          <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+              Resource Allocation & Dispatch
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <FormField
+                label="Assign Receiving Hospital"
+                htmlFor="modalHospitalSelect"
+              >
+                <FormSelect
+                  id="modalHospitalSelect"
+                  value={selectedHospitalId || ''}
+                  onChange={(e) => setSelectedHospitalId(Number(e.target.value) || undefined)}
+                >
+                  <option value="">Auto-Assign / Unassigned</option>
+                  {hospitals.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.name} ({h.availableIcus} ICUs, {h.availableAmbulances} Amb)
+                    </option>
+                  ))}
+                </FormSelect>
+              </FormField>
+
+              <FormField
+                label="Assign Community Responder"
+                htmlFor="modalResponderSelect"
+              >
+                <FormSelect
+                  id="modalResponderSelect"
+                  value={selectedResponderId || ''}
+                  onChange={(e) => setSelectedResponderId(Number(e.target.value) || undefined)}
+                >
+                  <option value="">Auto-Dispatch / Unassigned</option>
+                  {responders.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} ({r.specialization || 'Volunteer'},{' '}
+                      {r.isAvailable ? 'Ready' : 'Busy'})
+                    </option>
+                  ))}
+                </FormSelect>
+              </FormField>
+            </div>
+          </section>
+
+          {/* AI Clinical Evaluation */}
+          <section className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#2563EB] dark:text-blue-300 flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" />
+                Gemini AI Clinical Protocol
+              </h4>
+              <PrimaryButton
+                size="sm"
+                variant="primary"
+                isLoading={isLoadingAi}
+                leftIcon={<Sparkles className="h-3.5 w-3.5" />}
+                onClick={handleRunAiTriage}
+              >
+                {isLoadingAi ? 'Evaluating...' : 'Run Gemini Assessment'}
+              </PrimaryButton>
+            </div>
+
+            {aiTriage ? (
+              <div className="space-y-3 text-xs">
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-3 font-medium text-[var(--text-primary)]">
+                  {aiTriage.summary}
+                </div>
+                {aiTriage.immediateActionSteps?.length > 0 && (
+                  <div>
+                    <p className="font-bold text-[var(--text-primary)] mb-1.5">
+                      First-Aid & Responder Protocols:
+                    </p>
+                    <ul className="list-disc pl-5 space-y-1 text-[var(--text-secondary)]">
+                      {aiTriage.immediateActionSteps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--text-secondary)]">
+                Generate immediate medical protocol guidance using patient health parameters and
+                sensor telemetry.
+              </p>
+            )}
+          </section>
+
+          {/* Operational Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--border-color)]">
+            <SecondaryButton
+              size="sm"
+              tone="danger"
               disabled={isUpdating}
-              className="rounded-xl border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 px-3 py-2 text-xs font-bold text-blue-700 dark:text-blue-300 hover:bg-blue-100 transition-colors"
+              leftIcon={<XCircle className="h-3.5 w-3.5" />}
+              onClick={() => setConfirmCancelOpen(true)}
             >
-              Acknowledge Alert
-            </button>
-            <button
-              onClick={() => handleStatusChange('DISPATCHED')}
-              disabled={isUpdating}
-              className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700 transition-colors"
-            >
-              Dispatch Resources
-            </button>
-            <button
-              onClick={() => handleStatusChange('RESOLVED')}
-              disabled={isUpdating}
-              className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition-colors"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Mark Resolved
-            </button>
+              Cancel False Alarm
+            </SecondaryButton>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <SecondaryButton
+                size="sm"
+                tone="blue"
+                disabled={isUpdating}
+                leftIcon={<UserCheck className="h-3.5 w-3.5" />}
+                onClick={() => handleStatusChange('ACKNOWLEDGED')}
+              >
+                Acknowledge
+              </SecondaryButton>
+              <PrimaryButton
+                size="sm"
+                variant="danger"
+                isLoading={isUpdating}
+                leftIcon={<Building2 className="h-3.5 w-3.5" />}
+                onClick={() => handleStatusChange('DISPATCHED')}
+              >
+                Dispatch Resources
+              </PrimaryButton>
+              <PrimaryButton
+                size="sm"
+                variant="success"
+                isLoading={isUpdating}
+                leftIcon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                onClick={() => handleStatusChange('RESOLVED')}
+              >
+                Mark Resolved
+              </PrimaryButton>
+            </div>
           </div>
         </div>
-      </div>
-    </Modal>
+      </Modal>
+
+      <ConfirmationDialog
+        isOpen={confirmCancelOpen}
+        onClose={() => setConfirmCancelOpen(false)}
+        onConfirm={handleConfirmCancel}
+        title="Cancel Emergency Incident?"
+        description="Mark this alert as CANCELLED (False Alarm)? Dispatch teams and partner hospitals will be notified."
+        confirmLabel="Confirm Cancellation"
+        tone="danger"
+        isConfirming={isUpdating}
+      />
+    </>
   );
 };

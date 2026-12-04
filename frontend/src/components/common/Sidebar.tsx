@@ -2,214 +2,326 @@ import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
-  AlertCircle,
+  Radio,
   Building2,
   Ambulance,
-  Users,
   HeartHandshake,
-  Watch,
+  Users,
   Cpu,
   Sparkles,
   FileText,
   Settings,
-  HeartPulse,
   ChevronLeft,
   ChevronRight,
+  HeartPulse,
   ShieldCheck,
 } from 'lucide-react';
-import { BrandIcon } from './BrandIcon';
-import { useEmergencyStore } from '../../store/emergencyStore';
 import { useAuthStore } from '../../store/authStore';
+import { useEmergencyStore } from '../../store/emergencyStore';
+import { BrandIcon } from './BrandIcon';
+import { StatusBadge } from './Badge';
+import { ResponsiveDrawer } from '../ui/ResponsiveDrawer';
+import type { UserRole } from '../../types';
+import { cn } from '../../utils/cn';
 
-export const Sidebar: React.FC = () => {
-  const { activeIncidents } = useEmergencyStore();
+interface NavItem {
+  to: string;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+  group: 'operations' | 'network' | 'system';
+  roles: UserRole[];
+  badgeKey?: 'incidents';
+}
+
+const GROUP_LABELS: Record<NavItem['group'], string> = {
+  operations: 'Operations',
+  network: 'Resources & Care',
+  system: 'System',
+};
+
+interface SidebarProps {
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+}
+
+export const ApplicationSidebar: React.FC<SidebarProps> = ({
+  mobileOpen = false,
+  onCloseMobile,
+}) => {
   const { user } = useAuthStore();
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const { activeIncidents } = useEmergencyStore();
+  const [collapsed, setCollapsed] = useState(false);
 
-  const getNavItems = () => {
-    switch (user?.role) {
-      case 'HOSPITAL_STAFF':
-        return [
-          { label: 'Hospital Dashboard', to: '/hospital', icon: Building2 },
-          {
-            label: 'Incoming Emergencies',
-            to: '/emergencies',
-            icon: AlertCircle,
-            badge: activeIncidents.length > 0 ? activeIncidents.length : undefined,
-            badgeColor: 'bg-red-600',
-          },
-          { label: 'Active Patients', to: '/patients', icon: Users },
-          { label: 'Facility & ICUs', to: '/hospitals', icon: Building2 },
-          { label: 'Ambulance Fleet', to: '/ambulances', icon: Ambulance },
-          { label: 'Clinical Triage Dossier', to: '/ai-triage', icon: Sparkles },
-          { label: 'Hospital Settings', to: '/settings', icon: Settings },
-        ];
+  const role: UserRole = user?.role || 'CITIZEN';
+  const isHospitalStaff = role === 'HOSPITAL_STAFF';
+  const isResponder = role === 'RESPONDER';
+  const isCitizen = role === 'CITIZEN';
 
-      case 'RESPONDER':
-        return [
-          { label: 'Responder Dashboard', to: '/responder', icon: HeartHandshake },
-          {
-            label: 'Nearby Alerts',
-            to: '/emergencies',
-            icon: AlertCircle,
-            badge: activeIncidents.length > 0 ? activeIncidents.length : undefined,
-            badgeColor: 'bg-emerald-600',
-          },
-          { label: 'Hospital Network', to: '/hospitals', icon: Building2 },
-          { label: 'First-Aid Guide', to: '/ai-triage', icon: Sparkles },
-          { label: 'Availability & Profile', to: '/settings', icon: Settings },
-        ];
+  const navItems: NavItem[] = [
+    {
+      to: '/',
+      label: isHospitalStaff
+        ? 'Hospital Command'
+        : isResponder
+        ? 'Responder Mission'
+        : isCitizen
+        ? 'Emergency Services'
+        : 'Command Overview',
+      icon: isCitizen ? HeartPulse : LayoutDashboard,
+      group: 'operations',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
+    },
+    {
+      to: '/emergencies',
+      label: isCitizen ? 'My Emergency Alerts' : 'Live Incidents',
+      icon: Radio,
+      group: 'operations',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
+      badgeKey: 'incidents',
+    },
+    {
+      to: '/hospitals',
+      label: 'Partner Hospitals',
+      icon: Building2,
+      group: 'network',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
+    },
+    {
+      to: '/ambulances',
+      label: 'Ambulance Fleet',
+      icon: Ambulance,
+      group: 'network',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER'],
+    },
+    {
+      to: '/responders',
+      label: 'First Responders',
+      icon: HeartHandshake,
+      group: 'network',
+      roles: ['ADMIN', 'HOSPITAL_STAFF'],
+    },
+    {
+      to: '/patients',
+      label: isCitizen ? 'My Medical ID' : 'Patients Directory',
+      icon: Users,
+      group: 'network',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'CITIZEN'],
+    },
+    {
+      to: '/devices',
+      label: isCitizen ? 'My ESP32 & Watch' : 'Wearables & Hardware',
+      icon: Cpu,
+      group: 'network',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'CITIZEN'],
+    },
+    {
+      to: '/ai-triage',
+      label: isCitizen ? 'AI First-Aid Guide' : 'AI Clinical Triage',
+      icon: Sparkles,
+      group: 'network',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
+    },
+    {
+      to: '/audit-logs',
+      label: 'Audit Logs',
+      icon: FileText,
+      group: 'system',
+      roles: ['ADMIN'],
+    },
+    {
+      to: '/settings',
+      label: 'Settings & Profile',
+      icon: Settings,
+      group: 'system',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
+    },
+  ];
 
-      case 'CITIZEN':
-        return [
-          { label: 'Home Dashboard', to: '/citizen', icon: HeartPulse },
-          { label: 'Emergency Status & SOS', to: '/emergencies', icon: AlertCircle },
-          { label: 'Nearby Hospitals', to: '/hospitals', icon: Building2 },
-          { label: 'My Medical ID', to: '/patients', icon: ShieldCheck },
-          { label: 'ESP32 Hardware Triage', to: '/devices', icon: Cpu },
-          { label: 'AI First-Aid Assistant', to: '/ai-triage', icon: Sparkles },
-          { label: 'Profile & Contacts', to: '/settings', icon: Settings },
-        ];
+  const allowedItems = navItems.filter((item) => item.roles.includes(role));
+  const groups: NavItem['group'][] = ['operations', 'network', 'system'];
 
-      case 'ADMIN':
-      default:
-        return [
-          { label: 'System Admin Dashboard', to: '/admin', icon: LayoutDashboard },
-          {
-            label: 'Live Emergencies',
-            to: '/emergencies',
-            icon: AlertCircle,
-            badge: activeIncidents.length > 0 ? activeIncidents.length : undefined,
-            badgeColor: 'bg-red-600',
-          },
-          { label: 'Hospital Network', to: '/hospitals', icon: Building2 },
-          { label: 'Ambulance Fleet', to: '/ambulances', icon: Ambulance },
-          { label: 'First Responders', to: '/responders', icon: HeartHandshake },
-          { label: 'Patient Records', to: '/patients', icon: Users },
-          { label: 'ESP32 Hardware Fleet', to: '/devices', icon: Cpu },
-          { label: 'AI Clinical Triage', to: '/ai-triage', icon: Sparkles },
-          { label: 'Audit Trail', to: '/audit-logs', icon: FileText },
-          { label: 'System Governance', to: '/settings', icon: Settings },
-        ];
-    }
-  };
+  const renderSidebarBody = (isMobileDrawer: boolean) => {
+    const isExpanded = isMobileDrawer || !collapsed;
 
-  const navItems = getNavItems();
+    return (
+      <div className="flex h-full flex-col justify-between bg-[var(--bg-surface)] text-[var(--text-primary)]">
+        {/* Top Brand + Nav Groups */}
+        <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          {/* Desktop Brand Header */}
+          {!isMobileDrawer && (
+            <div
+              className={cn(
+                'flex items-center pb-3 border-b border-[var(--border-color)]',
+                isExpanded ? 'justify-between px-1' : 'justify-center'
+              )}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <BrandIcon variant="container" size="md" />
+                {isExpanded && (
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold tracking-tight text-[var(--text-primary)] truncate">
+                      VitalGuard
+                    </p>
+                    <p className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
+                      Emergency Network
+                    </p>
+                  </div>
+                )}
+              </div>
 
-  const getRoleDisplayName = () => {
-    switch (user?.role) {
-      case 'ADMIN':
-        return 'System Admin';
-      case 'HOSPITAL_STAFF':
-        return 'Hospital Staff';
-      case 'RESPONDER':
-        return 'First Responder';
-      case 'CITIZEN':
-      default:
-        return 'Citizen';
-    }
+              {isExpanded && (
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(true)}
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-secondary)] transition-colors"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {!isMobileDrawer && collapsed && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setCollapsed(false)}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-secondary)] transition-colors"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Active User Role Summary */}
+          {isExpanded && user && (
+            <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-3 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Portal Mode
+                </p>
+                <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                  {user.fullName}
+                </p>
+              </div>
+              <StatusBadge status={role} variant="role" />
+            </div>
+          )}
+
+          {/* Navigation Groups */}
+          <nav aria-label="Main navigation" className="space-y-4">
+            {groups.map((group) => {
+              const items = allowedItems.filter((item) => item.group === group);
+              if (!items.length) return null;
+
+              return (
+                <div key={group} className="space-y-1">
+                  {isExpanded && (
+                    <p className="px-2.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                      {GROUP_LABELS[group]}
+                    </p>
+                  )}
+                  <div className="space-y-0.5">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const showIncidentCount =
+                        item.badgeKey === 'incidents' && activeIncidents.length > 0;
+
+                      return (
+                        <NavLink
+                          key={item.to}
+                          to={item.to}
+                          end={item.to === '/'}
+                          onClick={isMobileDrawer ? onCloseMobile : undefined}
+                          title={!isExpanded ? item.label : undefined}
+                          className={({ isActive }) =>
+                            cn(
+                              'group flex items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors',
+                              !isExpanded && 'justify-center px-2',
+                              isActive
+                                ? 'bg-[#2563EB]/10 text-[#2563EB] dark:bg-[#2563EB]/20 dark:text-[#60A5FA] font-semibold'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-secondary)] hover:text-[var(--text-primary)]'
+                            )
+                          }
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <Icon className="h-4 w-4 shrink-0" />
+                            {isExpanded && <span className="truncate">{item.label}</span>}
+                          </div>
+
+                          {showIncidentCount && isExpanded && (
+                            <span className="rounded-full bg-[#DC2626] px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                              {activeIncidents.length}
+                            </span>
+                          )}
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Institutional Footer */}
+        <div className="border-t border-[var(--border-color)] p-3 shrink-0">
+          {isExpanded ? (
+            <div className="flex items-center gap-2 rounded-lg bg-[var(--bg-surface-secondary)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+              <ShieldCheck className="h-4 w-4 text-[#16B8C8] shrink-0" />
+              <div className="min-w-0 leading-tight">
+                <p className="font-semibold text-[var(--text-primary)] truncate">
+                  VVIT Nambur CSP
+                </p>
+                <p className="text-[10px] truncate">Emergency Assistance Grid</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex justify-center" title="VVIT Nambur CSP Network">
+              <ShieldCheck className="h-4 w-4 text-[#16B8C8]" />
+            </div>
+          )}
+        </div>
+      </div>
+    );
   };
 
   return (
-    <aside
-      className={`border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col shrink-0 select-none transition-all duration-300 z-20 ${
-        isCollapsed ? 'w-20' : 'w-64'
-      }`}
-    >
-      {/* Brand & Collapse Header */}
-      <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-        {!isCollapsed ? (
-          <div className="flex items-center gap-3 overflow-hidden">
-            <BrandIcon size={38} variant="container" withGlow />
-            <div className="min-w-0">
-              <h2 className="text-xs font-extrabold tracking-tight text-[#102A43] dark:text-white truncate">
-                Emergency Alert
-              </h2>
-              <p className="text-[10px] text-[#1677FF] dark:text-[#20C7D9] font-semibold truncate">
-                &amp; Hospital Assistance System
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto flex items-center justify-center">
-            <BrandIcon size={36} variant="container" withGlow />
-          </div>
+    <>
+      {/* Persistent Desktop Sidebar */}
+      <aside
+        className={cn(
+          'hidden lg:flex shrink-0 flex-col border-r border-[var(--border-color)] transition-[width] duration-200',
+          collapsed ? 'w-[72px]' : 'w-64'
         )}
+      >
+        {renderSidebarBody(false)}
+      </aside>
 
-        <button
-          onClick={() => setIsCollapsed(!isCollapsed)}
-          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors"
-        >
-          {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-        </button>
-      </div>
-
-      {/* Role Badge Indicator */}
-      {!isCollapsed && (
-        <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800/80">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider text-[10px]">
-              Active Role
-            </span>
-            <span className="rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/50 px-2 py-0.5 font-bold text-blue-700 dark:text-blue-300 text-[10px]">
-              {getRoleDisplayName()}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Navigation links */}
-      <nav className="flex-1 space-y-1 p-3 overflow-y-auto">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to + item.label}
-              to={item.to}
-              end={item.to === '/admin' || item.to === '/hospital' || item.to === '/responder' || item.to === '/citizen'}
-              title={isCollapsed ? item.label : undefined}
-              className={({ isActive }) =>
-                `flex items-center ${
-                  isCollapsed ? 'justify-center p-3' : 'justify-between px-3 py-2.5'
-                } rounded-xl text-xs font-semibold transition-all ${
-                  isActive
-                    ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 font-bold border-l-4 border-blue-600 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-200'
-                }`
-              }
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <Icon className="h-4 w-4 shrink-0" />
-                {!isCollapsed && <span className="truncate">{item.label}</span>}
-              </div>
-
-              {!isCollapsed && item.badge !== undefined && (
-                <span
-                  className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-black text-white ${item.badgeColor} animate-pulse`}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </NavLink>
-          );
-        })}
-      </nav>
-
-      {/* Footer Info Box */}
-      {!isCollapsed && (
-        <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 p-3 shadow-xs">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">VVIT CSE CSP</span>
+      {/* Responsive Mobile Navigation Drawer */}
+      <ResponsiveDrawer
+        isOpen={mobileOpen}
+        onClose={() => onCloseMobile?.()}
+        side="left"
+        widthClassName="w-72"
+        title={
+          <div className="flex items-center gap-2.5">
+            <BrandIcon variant="container" size="sm" />
+            <div className="leading-tight">
+              <p className="text-sm font-bold text-[var(--text-primary)]">VitalGuard</p>
+              <p className="text-[10px] text-[var(--text-secondary)]">Emergency Grid</p>
             </div>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-              Vasireddy Venkatadri Institute of Technology
-            </p>
           </div>
-        </div>
-      )}
-    </aside>
+        }
+      >
+        {renderSidebarBody(true)}
+      </ResponsiveDrawer>
+    </>
   );
 };
+
+export const Sidebar = ApplicationSidebar;

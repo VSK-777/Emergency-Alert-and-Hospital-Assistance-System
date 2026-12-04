@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { cn } from '../../utils/cn';
 
 interface ModalProps {
   isOpen: boolean;
@@ -7,8 +8,16 @@ interface ModalProps {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
-  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '4xl' | 'full';
+  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
 }
+
+const maxWidthMap: Record<NonNullable<ModalProps['maxWidth']>, string> = {
+  sm: 'max-w-md',
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
+  '2xl': 'max-w-5xl',
+};
 
 export const Modal: React.FC<ModalProps> = ({
   isOpen,
@@ -19,58 +28,59 @@ export const Modal: React.FC<ModalProps> = ({
   maxWidth = 'lg',
 }) => {
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     if (isOpen) {
+      document.addEventListener('keydown', handleEsc);
       document.body.style.overflow = 'hidden';
-      window.addEventListener('keydown', handleKeyDown);
     }
     return () => {
+      document.removeEventListener('keydown', handleEsc);
       document.body.style.overflow = 'unset';
-      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const maxWidthClass = {
-    sm: 'max-w-sm',
-    md: 'max-w-md',
-    lg: 'max-w-lg',
-    xl: 'max-w-xl',
-    '2xl': 'max-w-2xl',
-    '4xl': 'max-w-4xl',
-    full: 'max-w-6xl',
-  }[maxWidth];
-
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
-      {/* Backdrop */}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
       <div
-        className="fixed inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-xs transition-opacity"
+        className="fixed inset-0 bg-[#080F1F]/60 backdrop-blur-[2px] transition-opacity"
         onClick={onClose}
       />
 
-      {/* Modal Dialog */}
       <div
-        className={`relative w-full ${maxWidthClass} rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl ring-1 ring-black/5 dark:ring-white/10 z-[10000] my-8 transition-all`}
+        className={cn(
+          'relative w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-2xl flex flex-col max-h-[90vh] overflow-hidden',
+          maxWidthMap[maxWidth]
+        )}
       >
-        <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800/80 pb-4">
-          <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">{title}</h3>
-            {subtitle && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>}
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--border-color)] bg-[var(--bg-surface-secondary)]/60 px-5 py-4 shrink-0">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)] leading-snug">
+              {title}
+            </h3>
+            {subtitle && (
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">{subtitle}</p>
+            )}
           </div>
           <button
+            type="button"
+            aria-label="Close modal"
             onClick={onClose}
-            aria-label="Close dialog"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white transition-colors"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-secondary)] transition-colors"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-4">{children}</div>
+        <div className="p-5 overflow-y-auto flex-1">{children}</div>
       </div>
     </div>
   );

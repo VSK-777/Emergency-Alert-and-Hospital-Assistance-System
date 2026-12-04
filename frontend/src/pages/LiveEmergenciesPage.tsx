@@ -1,21 +1,26 @@
 import React, { useEffect, useState } from 'react';
+import { Eye, Radio, RefreshCw } from 'lucide-react';
 import { useEmergencyStore } from '../store/emergencyStore';
 import { useAuthStore } from '../store/authStore';
-import { Badge } from '../components/common/Badge';
+import { StatusBadge } from '../components/common/Badge';
 import { EmergencyDetailModal } from '../components/emergencies/EmergencyDetailModal';
-import type { IncidentStatus, IncidentSource, EmergencyIncident } from '../types';
+import type { EmergencyIncident } from '../types';
 import {
-  AlertTriangle,
-  Search,
-  Filter,
-  Radio,
-  FileCheck,
-  CheckCircle2,
-  Watch,
-  Smartphone,
-  Eye,
-  RefreshCw,
-} from 'lucide-react';
+  DataTable,
+  type DataTableColumn,
+  PageHeader,
+  PrimaryButton,
+  SearchInput,
+  SecondaryButton,
+} from '../components/ui';
+import { cn } from '../utils/cn';
+
+const STATUS_TABS = ['ALL', 'PENDING', 'DISPATCHED', 'IN_PROGRESS', 'RESOLVED', 'CANCELLED'];
+const SOURCE_TABS = [
+  { id: 'ALL', label: 'All Sources' },
+  { id: 'ESP32_HARDWARE', label: 'ESP32 Hardware' },
+  { id: 'MOBILE_SOS', label: 'Manual SOS' },
+];
 
 export const LiveEmergenciesPage: React.FC = () => {
   const {
@@ -50,196 +55,212 @@ export const LiveEmergenciesPage: React.FC = () => {
           inc.source === 'SMARTWATCH_AUTO' ||
           inc.source === 'SMARTWATCH_SENSOR')) ||
       (sourceFilter === 'MOBILE_SOS' && inc.source === 'MANUAL_SOS');
+
+    const q = searchQuery.trim().toLowerCase();
     const matchesSearch =
-      searchQuery.trim() === '' ||
-      inc.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (inc.patientName && inc.patientName.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (inc.detectionReason && inc.detectionReason.toLowerCase().includes(searchQuery.toLowerCase()));
+      q === '' ||
+      inc.id.toLowerCase().includes(q) ||
+      (inc.patientName && inc.patientName.toLowerCase().includes(q)) ||
+      (inc.detectionReason && inc.detectionReason.toLowerCase().includes(q));
 
     return matchesStatus && matchesSource && matchesSearch;
   });
 
-  return (
-    <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+  const columns: DataTableColumn<EmergencyIncident>[] = [
+    {
+      key: 'id',
+      header: 'Incident ID',
+      render: (inc) => (
+        <span className="font-mono font-bold text-[var(--text-primary)]">
+          #{inc.id.slice(0, 12)}
+        </span>
+      ),
+    },
+    {
+      key: 'source',
+      header: 'Source',
+      render: (inc) => <StatusBadge status={inc.source} variant="source" />,
+    },
+    {
+      key: 'patient',
+      header: 'Patient Profile',
+      render: (inc) => (
         <div>
-          <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <Radio className="h-5 w-5 text-red-600 dark:text-red-500 animate-pulse" />
-            {isCitizen ? 'My Emergency Incidents & Live Alert Status' : 'Live Emergency Incident Registry'}
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {isCitizen
-              ? 'Real-time feed and response status of your personal emergency alerts and SOS activations'
-              : 'Real-time feed of all incoming ESP32 hardware accident alerts and manual SOS requests'}
+          <p className="font-semibold text-[var(--text-primary)]">
+            {inc.patientName || 'Unidentified Patient'}
+          </p>
+          <p className="text-[11px] text-[var(--text-secondary)]">
+            {inc.bloodGroup || 'Blood unset'}
+            {inc.patientPhone ? ` · ${inc.patientPhone}` : ''}
           </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => fetchAllIncidents()}
-            disabled={isLoading}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 transition-colors shadow-xs"
+      ),
+    },
+    {
+      key: 'details',
+      header: 'Detection Summary',
+      render: (inc) => (
+        <div className="max-w-[240px]">
+          <p className="truncate font-medium text-[var(--text-primary)]">
+            {inc.detectionReason}
+          </p>
+          {inc.detectionEvent && (
+            <p className="text-[10px] font-mono text-[#DC2626] dark:text-rose-400">
+              Impact: {inc.detectionEvent.accelerationMagnitude?.toFixed(2)}G | Gyro:{' '}
+              {inc.detectionEvent.angularVelocity?.toFixed(2)} rad/s
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'hospital',
+      header: 'Receiving Hospital',
+      render: (inc) => (
+        <span className="font-semibold text-[#2563EB] dark:text-[#38BDF8]">
+          {inc.assignedHospitalName || 'Pending Assignment'}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (inc) => <StatusBadge status={inc.status} />,
+    },
+    {
+      key: 'createdAt',
+      header: 'Timestamp',
+      render: (inc) => (
+        <span className="font-mono text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
+          {new Date(inc.createdAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })}
+        </span>
+      ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      align: 'right',
+      render: (inc) => (
+        <div
+          className="inline-flex items-center gap-1.5 whitespace-nowrap"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <SecondaryButton
+            size="sm"
+            leftIcon={<Eye className="h-3.5 w-3.5 text-[#2563EB]" />}
+            onClick={() => setSelectedIncident(inc)}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+            Inspect
+          </SecondaryButton>
+          {!isCitizen && inc.status === 'PENDING' && (
+            <PrimaryButton
+              size="sm"
+              variant="danger"
+              onClick={() => updateStatus(inc.id, 'DISPATCHED')}
+            >
+              Dispatch
+            </PrimaryButton>
+          )}
+          {!isCitizen && inc.status === 'DISPATCHED' && (
+            <PrimaryButton
+              size="sm"
+              variant="success"
+              onClick={() => updateStatus(inc.id, 'RESOLVED')}
+            >
+              Resolve
+            </PrimaryButton>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={isCitizen ? 'My Emergency Incidents' : 'Live Emergency Incident Registry'}
+        description={
+          isCitizen
+            ? 'Real-time feed and dispatch progress of your personal SOS and wearable alerts.'
+            : 'Real-time log of all ESP32 automatic accident triggers and manual SOS dispatches.'
+        }
+        icon={<Radio className="h-5 w-5 text-[#DC2626]" />}
+        actions={
+          <SecondaryButton
+            size="sm"
+            isLoading={isLoading}
+            leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={() => fetchAllIncidents()}
+          >
             Refresh
-          </button>
-        </div>
-      </div>
+          </SecondaryButton>
+        }
+      />
 
-      {/* Filters and Search Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs space-y-3 transition-colors">
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Search */}
-          <div className="relative flex-1 min-w-[240px]">
-            <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by incident ID, victim name, or detection reason..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-10 pr-3.5 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:border-red-500 focus:outline-none"
-            />
-          </div>
+      {/* Search & Filter Toolbar */}
+      <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <SearchInput
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder="Search by incident ID, patient name, or detection reason..."
+            className="flex-1 min-w-[220px]"
+          />
 
-          {/* Status Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
-            {['ALL', 'PENDING', 'DISPATCHED', 'IN_PROGRESS', 'RESOLVED', 'CANCELLED'].map((s) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SOURCE_TABS.map((src) => (
               <button
-                key={s}
-                onClick={() => setStatusFilter(s)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
-                  statusFilter === s
-                    ? 'bg-red-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
+                key={src.id}
+                type="button"
+                onClick={() => setSourceFilter(src.id)}
+                className={cn(
+                  'rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors border',
+                  sourceFilter === src.id
+                    ? 'border-[#102A43] dark:border-[#334766] bg-[#102A43] dark:bg-[#17243A] text-white'
+                    : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                )}
               >
-                {s}
-              </button>
-            ))}
-          </div>
-
-          {/* Source Tabs */}
-          <div className="flex items-center gap-1 border-l border-slate-200 dark:border-slate-700 pl-3">
-            <span className="text-[11px] text-slate-400 font-semibold mr-1">Source:</span>
-            {['ALL', 'ESP32_HARDWARE', 'MOBILE_SOS'].map((src) => (
-              <button
-                key={src}
-                onClick={() => setSourceFilter(src)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all ${
-                  sourceFilter === src
-                    ? 'bg-slate-800 dark:bg-slate-700 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {src === 'ESP32_HARDWARE' ? 'ESP32 Hardware' : src === 'MOBILE_SOS' ? 'Manual SOS' : 'All'}
+                {src.label}
               </button>
             ))}
           </div>
         </div>
-      </div>
 
-      {/* Incidents Table */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs transition-colors">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <tr>
-                <th className="pb-3 pl-2">Incident ID</th>
-                <th className="pb-3">Source</th>
-                <th className="pb-3">Patient Profile</th>
-                <th className="pb-3">Detection Details</th>
-                <th className="pb-3">Receiving Hospital</th>
-                <th className="pb-3">Status</th>
-                <th className="pb-3">Timestamp</th>
-                <th className="pb-3 text-right pr-2">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-medium">
-              {filteredIncidents.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500 dark:text-slate-400 text-xs">
-                    No emergency incidents match current filter criteria.
-                  </td>
-                </tr>
-              ) : (
-                filteredIncidents.map((incident) => (
-                  <tr key={incident.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="py-3.5 pl-2 font-mono font-bold text-slate-900 dark:text-white">
-                      {incident.id.slice(0, 12)}
-                    </td>
-                    <td className="py-3.5">
-                      <Badge status={incident.source} variant="source" />
-                    </td>
-                    <td className="py-3.5">
-                      <p className="font-semibold text-slate-900 dark:text-white">
-                        {incident.patientName || 'Unidentified Patient'}
-                      </p>
-                      <p className="text-[10px] text-slate-500">
-                        {incident.bloodGroup || 'Unknown Blood Group'}
-                        {incident.patientPhone ? ` · ${incident.patientPhone}` : ''}
-                      </p>
-                    </td>
-                    <td className="py-3.5 max-w-[220px]">
-                      <p className="truncate text-slate-800 dark:text-slate-200 font-medium">
-                        {incident.detectionReason}
-                      </p>
-                      {incident.detectionEvent && (
-                        <p className="text-[10px] text-red-600 dark:text-rose-400 font-mono">
-                          Impact: {incident.detectionEvent.accelerationMagnitude?.toFixed(2)}G | Gyro:{' '}
-                          {incident.detectionEvent.angularVelocity?.toFixed(2)} rad/s
-                        </p>
-                      )}
-                    </td>
-                    <td className="py-3.5 text-blue-600 dark:text-sky-400 font-semibold">
-                      {incident.assignedHospitalName || 'Pending Assignment'}
-                    </td>
-                    <td className="py-3.5">
-                      <Badge status={incident.status} />
-                    </td>
-                    <td className="py-3.5 text-[11px] text-slate-500 dark:text-slate-400 font-mono whitespace-nowrap">
-                      {new Date(incident.createdAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        second: '2-digit',
-                      })}
-                    </td>
-                    <td className="py-3.5 text-right pr-2 space-x-1 whitespace-nowrap">
-                      <button
-                        onClick={() => setSelectedIncident(incident)}
-                        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 px-2.5 py-1 text-[11px] font-semibold transition-colors inline-flex items-center gap-1 shadow-xs"
-                      >
-                        <Eye className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-                        Inspect
-                      </button>
-
-                      {incident.status === 'PENDING' && (
-                        <button
-                          onClick={() => updateStatus(incident.id, 'DISPATCHED')}
-                          className="rounded-lg bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 text-[11px] font-bold shadow-xs transition-colors"
-                        >
-                          Dispatch
-                        </button>
-                      )}
-
-                      {incident.status === 'DISPATCHED' && (
-                        <button
-                          onClick={() => updateStatus(incident.id, 'RESOLVED')}
-                          className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold shadow-xs transition-colors"
-                        >
-                          Resolve
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-[var(--border-color)]">
+          {STATUS_TABS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setStatusFilter(s)}
+              className={cn(
+                'rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors shrink-0',
+                statusFilter === s
+                  ? 'bg-[#2563EB] text-white'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-secondary)] hover:text-[var(--text-primary)]'
               )}
-            </tbody>
-          </table>
+            >
+              {s.replace(/_/g, ' ')}
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Emergency Detail Modal */}
+      {/* Incidents Data Table */}
+      <DataTable
+        data={filteredIncidents}
+        columns={columns}
+        getRowKey={(inc) => inc.id}
+        onRowClick={(inc) => setSelectedIncident(inc)}
+        isLoading={isLoading}
+        emptyIcon={<Radio className="h-5 w-5" />}
+        emptyTitle="No emergency incidents match current filters"
+        emptyDescription="Adjust status filters or clear your search query to view all emergency records."
+      />
+
       <EmergencyDetailModal
         incident={selectedIncident}
         isOpen={!!selectedIncident}

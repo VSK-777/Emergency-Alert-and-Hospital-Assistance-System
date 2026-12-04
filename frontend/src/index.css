@@ -5,39 +5,87 @@
 
 @layer base {
   :root {
-    --bg-page: #F5F7FA;
-    --bg-card: #FFFFFF;
-    --text-primary: #1F2937;
+    color-scheme: light;
+    --brand-navy: #102A43;
+    --brand-blue: #2563EB;
+    --brand-blue-hover: #1D4ED8;
+    --brand-cyan: #16B8C8;
+    --status-success: #10B981;
+    --status-danger: #DC2626;
+    --status-danger-hover: #B91C1C;
+    --status-warning: #F59E0B;
+
+    --bg-canvas: #F7F9FC;
+    --bg-surface: #FFFFFF;
+    --bg-surface-secondary: #F1F5F9;
+    --bg-surface-elevated: #FFFFFF;
+    --text-primary: #172033;
     --text-secondary: #64748B;
+    --text-muted: #64748B;
     --border-color: #E2E8F0;
-    --brand-blue: #1565C0;
-    --brand-navy: #17324D;
-    --emergency-red: #D32F2F;
-    --success-green: #16865C;
-    --warning-amber: #D97706;
+    --border-strong: #CBD5E1;
+
+    /* Backwards-compatible token aliases */
+    --bg-page: var(--bg-canvas);
+    --bg-card: var(--bg-surface);
+    --emergency-red: var(--status-danger);
+    --success-green: var(--status-success);
+    --warning-amber: var(--status-warning);
   }
 
   .dark {
-    --bg-page: #0B132B;
-    --bg-card: #17223B;
+    color-scheme: dark;
+    --bg-canvas: #080F1F;
+    --bg-surface: #111B2D;
+    --bg-surface-secondary: #17243A;
+    --bg-surface-elevated: #17243A;
     --text-primary: #F8FAFC;
     --text-secondary: #94A3B8;
-    --border-color: #263859;
-    --brand-blue: #2563EB;
-    --brand-navy: #0B132B;
-    --emergency-red: #EF4444;
-    --success-green: #10B981;
-    --warning-amber: #F59E0B;
+    --text-muted: #94A3B8;
+    --border-color: #26364D;
+    --border-strong: #334766;
+
+    --bg-page: var(--bg-canvas);
+    --bg-card: var(--bg-surface);
   }
 
+  html,
   body {
-    background-color: var(--bg-page);
+    background-color: var(--bg-canvas);
     color: var(--text-primary);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    transition: background-color 0.2s ease, color 0.2s ease;
+    transition: background-color 0.18s ease, color 0.18s ease;
   }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brand-blue);
+    outline-offset: 2px;
+  }
+}
+
+/* Enterprise SaaS surface primitives */
+.saas-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+}
+
+.saas-card-muted {
+  background-color: var(--bg-surface-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Custom Scrollbars */
@@ -50,36 +98,49 @@
 }
 ::-webkit-scrollbar-thumb {
   background: #CBD5E1;
-  border-radius: 4px;
+  border-radius: 9999px;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #26364D;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #94A3B8;
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #3B4F70;
 }
 
-/* Radar pulse animation for critical emergencies */
+/* Restrained radar ring for critical incident markers */
 @keyframes radar-pulse {
   0% {
     transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(211, 47, 47, 0.7);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55);
   }
   70% {
-    transform: scale(1.05);
-    box-shadow: 0 0 0 16px rgba(211, 47, 47, 0);
+    transform: scale(1.04);
+    box-shadow: 0 0 0 12px rgba(220, 38, 38, 0);
   }
   100% {
     transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(211, 47, 47, 0);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
   }
 }
 
 .animate-radar {
-  animation: radar-pulse 2s infinite;
+  animation: radar-pulse 2.2s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ping,
+  .animate-pulse,
+  .animate-bounce,
+  .animate-radar {
+    animation: none !important;
+  }
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Leaflet container and tile rendering fixes */
@@ -88,10 +149,10 @@
   height: 100%;
   background: #E2E8F0;
   font-family: inherit;
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
 }
 .dark .leaflet-container {
-  background: #090D16;
+  background: #080F1F;
 }
 
 /* Ensure Leaflet tiles are never constrained or warped by Tailwind img resets */
@@ -124,22 +185,44 @@
 .leaflet-pane.leaflet-popup-pane {
   z-index: 700;
 }
-.leaflet-popup-content-wrapper, .leaflet-popup-tip {
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
   background: #FFFFFF !important;
-  color: #1F2937 !important;
+  color: #172033 !important;
   border: 1px solid #E2E8F0;
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
-  border-radius: 0.75rem;
+  box-shadow: 0 10px 20px -5px rgba(16, 42, 67, 0.14);
+  border-radius: 0.625rem;
 }
-.dark .leaflet-popup-content-wrapper, .dark .leaflet-popup-tip {
-  background: #1E293B !important;
-  color: #F1F5F9 !important;
-  border: 1px solid #334155;
-  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
+
+.dark .leaflet-popup-content-wrapper,
+.dark .leaflet-popup-tip {
+  background: #111B2D !important;
+  color: #F8FAFC !important;
+  border: 1px solid #26364D;
+  box-shadow: 0 16px 28px -8px rgba(0, 0, 0, 0.55);
 }
+
 .leaflet-container a {
-  color: #1565C0 !important;
+  color: #2563EB !important;
 }
 .dark .leaflet-container a {
   color: #38BDF8 !important;
+}
+
+/* Clean print formatting for Digital Medical ID */
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
 }

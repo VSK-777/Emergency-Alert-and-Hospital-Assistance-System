@@ -1,33 +1,46 @@
 import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Ambulance as AmbulanceIcon,
+  Building2,
+  Cpu,
+  ExternalLink,
+  Eye,
+  HeartHandshake,
+  Radio,
+  Timer,
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useEmergencyStore } from '../store/emergencyStore';
 import { hospitalApi } from '../api/hospitals';
 import { ambulanceApi } from '../api/ambulances';
 import { responderApi } from '../api/responders';
 import { deviceApi } from '../api/devices';
-import type { Hospital, Ambulance, Responder, SmartwatchDevice } from '../types';
+import type {
+  Ambulance,
+  EmergencyIncident,
+  Hospital,
+  Responder,
+  SmartwatchDevice,
+} from '../types';
 import { StatCard } from '../components/common/StatCard';
 import { QuickActionsBar } from '../components/dashboard/QuickActionsBar';
 import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
 import { EmergencyTrendsChart } from '../components/dashboard/EmergencyTrendsChart';
 import { HospitalLoadChart } from '../components/dashboard/HospitalLoadChart';
 import { EmergencyDetailModal } from '../components/emergencies/EmergencyDetailModal';
-import { Badge } from '../components/common/Badge';
-import {
-  AlertTriangle,
-  Building2,
-  Ambulance as AmbulanceIcon,
-  HeartHandshake,
-  Cpu,
-  Timer,
-  ExternalLink,
-  Radio,
-  Eye,
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { StatusBadge } from '../components/common/Badge';
+import { DataTable, type DataTableColumn, SecondaryButton } from '../components/ui';
 
 export const DashboardPage: React.FC = () => {
-  const { activeIncidents, allIncidents, fetchActiveIncidents, fetchAllIncidents, selectedIncident, setSelectedIncident } =
-    useEmergencyStore();
+  const {
+    activeIncidents,
+    allIncidents,
+    fetchActiveIncidents,
+    fetchAllIncidents,
+    selectedIncident,
+    setSelectedIncident,
+  } = useEmergencyStore();
 
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [ambulances, setAmbulances] = useState<Ambulance[]>([]);
@@ -37,10 +50,10 @@ export const DashboardPage: React.FC = () => {
   useEffect(() => {
     fetchActiveIncidents();
     fetchAllIncidents();
-    hospitalApi.getHospitals().then(setHospitals);
-    ambulanceApi.getAmbulances().then(setAmbulances);
-    responderApi.getResponders().then(setResponders);
-    deviceApi.getDevices().then(setDevices);
+    hospitalApi.getHospitals().then(setHospitals).catch(() => {});
+    ambulanceApi.getAmbulances().then(setAmbulances).catch(() => {});
+    responderApi.getResponders().then(setResponders).catch(() => {});
+    deviceApi.getDevices().then(setDevices).catch(() => {});
 
     const interval = setInterval(() => {
       fetchActiveIncidents();
@@ -53,12 +66,11 @@ export const DashboardPage: React.FC = () => {
   const totalAmbulancesAvailable = ambulances.filter((a) => a.status === 'AVAILABLE').length;
   const onCallResponders = responders.filter((r) => r.isAvailable).length;
 
-  // Compute live response time from real incident resolution/update timestamps
   const responseDurationsMs = allIncidents
     .map((inc) => {
       const start = new Date(inc.createdAt).getTime();
       const endStr = inc.resolvedAt || (inc.status !== 'PENDING' ? inc.updatedAt : undefined);
-      if (!endStr || isNaN(start)) return null;
+      if (!endStr || Number.isNaN(start)) return null;
       const end = new Date(endStr).getTime();
       return end > start ? end - start : null;
     })
@@ -73,7 +85,6 @@ export const DashboardPage: React.FC = () => {
         ).toFixed(1)}m`
       : '--';
 
-  // Build real 24-hour trend buckets from fetched incidents
   const trendSlots = [
     { label: '00:00', minHour: 0, maxHour: 3 },
     { label: '04:00', minHour: 4, maxHour: 7 },
@@ -82,6 +93,7 @@ export const DashboardPage: React.FC = () => {
     { label: '16:00', minHour: 16, maxHour: 19 },
     { label: '20:00', minHour: 20, maxHour: 23 },
   ];
+
   const trendData = [
     ...trendSlots.map((slot) => {
       const slotIncidents = allIncidents.filter((inc) => {
@@ -103,32 +115,103 @@ export const DashboardPage: React.FC = () => {
     },
   ];
 
+  const queueColumns: DataTableColumn<EmergencyIncident>[] = [
+    {
+      key: 'id',
+      header: 'Incident ID',
+      render: (inc) => (
+        <span className="font-mono font-bold text-[var(--text-primary)]">
+          #{inc.id.slice(0, 10)}
+        </span>
+      ),
+    },
+    {
+      key: 'source',
+      header: 'Source',
+      render: (inc) => <StatusBadge status={inc.source} variant="source" />,
+    },
+    {
+      key: 'patient',
+      header: 'Patient / Victim',
+      render: (inc) => (
+        <div>
+          <p className="font-semibold text-[var(--text-primary)]">
+            {inc.patientName || 'Citizen User'}
+          </p>
+          <p className="text-[11px] font-mono text-[var(--text-secondary)]">
+            {inc.patientPhone || 'Phone unlisted'}
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: 'reason',
+      header: 'Detection Summary',
+      render: (inc) => (
+        <p className="max-w-xs truncate text-[var(--text-secondary)]">{inc.detectionReason}</p>
+      ),
+    },
+    {
+      key: 'hospital',
+      header: 'Assigned Hospital',
+      render: (inc) => (
+        <span className="font-semibold text-[#2563EB] dark:text-[#38BDF8]">
+          {inc.assignedHospitalName || 'Unassigned'}
+        </span>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (inc) => <StatusBadge status={inc.status} />,
+    },
+    {
+      key: 'action',
+      header: 'Action',
+      align: 'right',
+      render: (inc) => (
+        <SecondaryButton
+          size="sm"
+          leftIcon={<Eye className="h-3.5 w-3.5 text-[#2563EB]" />}
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedIncident(inc);
+          }}
+        >
+          Inspect
+        </SecondaryButton>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-6">
-      {/* Top Coordination Header with Quick Actions */}
       <QuickActionsBar />
 
-      {/* KPI Stat Cards Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+      {/* Network KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         <StatCard
           title="Active Alerts"
           value={activeIncidents.length}
           subtitle="Real-time incidents"
           icon={AlertTriangle}
           color="red"
-          trend={{ value: activeIncidents.length > 0 ? `${activeIncidents.length} active` : 'Stable', isPositive: activeIncidents.length === 0 }}
+          trend={{
+            value: activeIncidents.length > 0 ? `${activeIncidents.length} active` : 'Clear',
+            isPositive: activeIncidents.length === 0,
+          }}
         />
         <StatCard
           title="ESP32 Hardware"
           value={devices.length}
-          subtitle="CSP-Triage-V1"
+          subtitle="CSP-Triage-V1 fleet"
           icon={Cpu}
-          color="purple"
+          color="cyan"
         />
         <StatCard
           title="Available ICUs"
           value={totalIcus}
-          subtitle="Across network"
+          subtitle="Across partner hospitals"
           icon={Building2}
           color="blue"
         />
@@ -149,22 +232,28 @@ export const DashboardPage: React.FC = () => {
         <StatCard
           title="Avg Response Time"
           value={avgResponseValue}
-          subtitle={responseDurationsMs.length > 0 ? `${responseDurationsMs.length} timed dispatches` : 'Awaiting dispatch data'}
+          subtitle={
+            responseDurationsMs.length > 0
+              ? `${responseDurationsMs.length} timed dispatches`
+              : 'Awaiting dispatch data'
+          }
           icon={Timer}
           color="blue"
         />
       </div>
 
-      {/* Interactive GIS Live Emergency Map */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
+      {/* Live Regional Dispatch Map */}
+      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Radio className="h-4 w-4 text-red-600 dark:text-red-500 animate-pulse" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            <Radio className="h-4 w-4 text-[#DC2626] animate-pulse" />
+            <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
               Live Regional Dispatch Map (VVIT & Surrounding Network)
-            </h3>
+            </h2>
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400">Click marker for rapid coordination popup</span>
+          <span className="text-xs text-[var(--text-secondary)]">
+            Click any marker for dispatch actions
+          </span>
         </div>
 
         <LiveEmergencyMap
@@ -175,99 +264,45 @@ export const DashboardPage: React.FC = () => {
           height="440px"
           onSelectIncident={(inc) => setSelectedIncident(inc)}
         />
-      </div>
+      </section>
 
-      {/* Analytics & Trends Section */}
+      {/* Network Analytics */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <EmergencyTrendsChart data={trendData} />
         <HospitalLoadChart hospitals={hospitals} />
       </div>
 
-      {/* Active Incidents Table */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs transition-colors">
-        <div className="flex items-center justify-between mb-4">
+      {/* Active Dispatch Queue */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-red-600 animate-pulse" />
+            <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#DC2626] animate-pulse" />
               Active Emergency Dispatch Queue ({activeIncidents.length})
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Live updates received via Server-Sent Events (SSE) telemetry feed
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Real-time updates received via Server-Sent Events (SSE)
             </p>
           </div>
           <Link
             to="/emergencies"
-            className="flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] dark:text-[#38BDF8] hover:underline"
           >
-            <span>View All Records</span>
+            <span>View Full Registry</span>
             <ExternalLink className="h-3.5 w-3.5" />
           </Link>
         </div>
 
-        {activeIncidents.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center bg-slate-50 dark:bg-slate-950/40">
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-              All emergency corridors clear. No active alerts reported.
-            </p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th className="pb-3 pl-2">Incident ID</th>
-                  <th className="pb-3">Source</th>
-                  <th className="pb-3">Victim / Patient</th>
-                  <th className="pb-3">Detection Reason</th>
-                  <th className="pb-3">Hospital Assigned</th>
-                  <th className="pb-3">Status</th>
-                  <th className="pb-3 text-right pr-2">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-medium">
-                {activeIncidents.map((incident) => (
-                  <tr key={incident.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                    <td className="py-3.5 pl-2 font-mono font-bold text-slate-900 dark:text-white">
-                      {incident.id.substring(0, 12)}
-                    </td>
-                    <td className="py-3.5">
-                      <Badge status={incident.source} variant="source" />
-                    </td>
-                    <td className="py-3.5">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {incident.patientName || 'Citizen User'}
-                      </div>
-                      <div className="text-[10px] text-slate-500 font-mono">
-                        {incident.patientPhone || 'Phone unlisted'}
-                      </div>
-                    </td>
-                    <td className="py-3.5 max-w-xs truncate text-slate-600 dark:text-slate-300">
-                      {incident.detectionReason}
-                    </td>
-                    <td className="py-3.5 font-semibold text-blue-600 dark:text-sky-400">
-                      {incident.assignedHospitalName || 'Unassigned'}
-                    </td>
-                    <td className="py-3.5">
-                      <Badge status={incident.status} />
-                    </td>
-                    <td className="py-3.5 text-right pr-2">
-                      <button
-                        onClick={() => setSelectedIncident(incident)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 shadow-xs transition-colors"
-                      >
-                        <Eye className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                        <span>Inspect</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+        <DataTable
+          data={activeIncidents}
+          columns={queueColumns}
+          getRowKey={(inc) => inc.id}
+          onRowClick={(inc) => setSelectedIncident(inc)}
+          emptyTitle="All emergency corridors clear"
+          emptyDescription="No active emergency alerts are currently open across the network."
+        />
+      </section>
 
-      {/* Emergency Detail Modal */}
       <EmergencyDetailModal
         incident={selectedIncident}
         isOpen={!!selectedIncident}

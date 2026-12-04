@@ -1,30 +1,40 @@
 import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  CreditCard,
+  Download,
+  Edit3,
+  FileText,
+  Heart,
+  Paperclip,
+  PlusCircle,
+  Printer,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { patientApi } from '../api/patients';
 import { contactApi } from '../api/contacts';
 import { fileApi, type MedicalDocument } from '../api/files';
 import { useAuthStore } from '../store/authStore';
-import type { User, MedicalExpense, ExpenseStatus, EmergencyContact } from '../types';
+import type { EmergencyContact, MedicalExpense, User } from '../types';
 import { Modal } from '../components/common/Modal';
-import { Badge } from '../components/common/Badge';
+import { StatusBadge } from '../components/common/Badge';
 import {
-  Users,
-  Heart,
-  Phone,
-  FileText,
-  CreditCard,
-  PlusCircle,
-  Search,
-  ShieldCheck,
-  Printer,
-  Trash2,
-  Edit3,
-  UserPlus,
-  Activity,
-  Upload,
-  Download,
-  Paperclip,
-  AlertCircle,
-} from 'lucide-react';
+  ConfirmationDialog,
+  EmptyState,
+  FormField,
+  FormInput,
+  FormSelect,
+  IconButton,
+  PageHeader,
+  PrimaryButton,
+  SearchInput,
+  SecondaryButton,
+} from '../components/ui';
 
 export const PatientsPage: React.FC = () => {
   const { user, updateProfile } = useAuthStore();
@@ -37,7 +47,6 @@ export const PatientsPage: React.FC = () => {
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Citizen voluntary profile & contact management states
   const [isEditMedicalOpen, setIsEditMedicalOpen] = useState(false);
   const [editBloodGroup, setEditBloodGroup] = useState(user?.bloodGroup || '');
   const [editAllergies, setEditAllergies] = useState(user?.allergies || '');
@@ -50,19 +59,19 @@ export const PatientsPage: React.FC = () => {
   const [contactPhone, setContactPhone] = useState('');
   const [isAddingContact, setIsAddingContact] = useState(false);
 
-  // Medical Documents & Prescriptions states
   const [documents, setDocuments] = useState<MedicalDocument[]>([]);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [deleteDocId, setDeleteDocId] = useState<number | null>(null);
 
-  // New expense form (Staff/Admin)
   const [expenseDesc, setExpenseDesc] = useState('');
   const [expenseAmount, setExpenseAmount] = useState('1200.00');
-  const [expenseCategory, setExpenseCategory] = useState<'AMBULANCE' | 'EMERGENCY_ICU' | 'MEDICATION'>('AMBULANCE');
+  const [expenseCategory, setExpenseCategory] = useState<
+    'AMBULANCE' | 'EMERGENCY_ICU' | 'MEDICATION'
+  >('AMBULANCE');
 
   const isCitizen = user?.role === 'CITIZEN';
 
-  // Sync edit form with user store
   useEffect(() => {
     if (user) {
       setEditBloodGroup(user.bloodGroup || '');
@@ -70,17 +79,6 @@ export const PatientsPage: React.FC = () => {
       setEditConditions(user.medicalConditions || '');
     }
   }, [user]);
-
-  // Load data based on role
-  useEffect(() => {
-    if (!isCitizen) {
-      patientApi.getPatients('CITIZEN').then(setPatients).catch(console.error);
-    } else {
-      patientApi.getMyExpenses().then(setExpenses).catch(console.error);
-      loadContacts();
-      loadDocuments();
-    }
-  }, [isCitizen]);
 
   const loadDocuments = async () => {
     try {
@@ -90,6 +88,25 @@ export const PatientsPage: React.FC = () => {
       console.error('Failed to load medical documents:', err);
     }
   };
+
+  const loadContacts = async () => {
+    try {
+      const data = await contactApi.getContacts();
+      setContacts(data);
+    } catch (err) {
+      console.error('Failed to load emergency contacts:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (!isCitizen) {
+      patientApi.getPatients('CITIZEN').then(setPatients).catch(console.error);
+    } else {
+      patientApi.getMyExpenses().then(setExpenses).catch(console.error);
+      loadContacts();
+      loadDocuments();
+    }
+  }, [isCitizen]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -111,22 +128,15 @@ export const PatientsPage: React.FC = () => {
     }
   };
 
-  const handleDeleteDocument = async (id: number) => {
-    if (!window.confirm('Delete this medical document from cloud storage?')) return;
+  const handleConfirmDeleteDocument = async () => {
+    if (deleteDocId === null) return;
     try {
-      await fileApi.deleteFile(id);
-      setDocuments((prev) => prev.filter((d) => d.id !== id));
+      await fileApi.deleteFile(deleteDocId);
+      setDocuments((prev) => prev.filter((d) => d.id !== deleteDocId));
+      setDeleteDocId(null);
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to delete file');
-    }
-  };
-
-  const loadContacts = async () => {
-    try {
-      const data = await contactApi.getContacts();
-      setContacts(data);
-    } catch (err) {
-      console.error('Failed to load emergency contacts:', err);
+      setUploadError(err.response?.data?.message || 'Failed to delete document.');
+      setDeleteDocId(null);
     }
   };
 
@@ -213,157 +223,169 @@ export const PatientsPage: React.FC = () => {
     }
   };
 
-  const filteredPatients = patients.filter((p) => {
-    return (
-      searchQuery.trim() === '' ||
-      p.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (p.bloodGroup && p.bloodGroup.toLowerCase().includes(searchQuery.toLowerCase())) ||
-      (p.medicalConditions && p.medicalConditions.toLowerCase().includes(searchQuery.toLowerCase()))
-    );
-  });
+  const q = searchQuery.trim().toLowerCase();
+  const filteredPatients = patients.filter(
+    (p) =>
+      q === '' ||
+      p.fullName.toLowerCase().includes(q) ||
+      p.email.toLowerCase().includes(q) ||
+      (p.bloodGroup && p.bloodGroup.toLowerCase().includes(q)) ||
+      (p.medicalConditions && p.medicalConditions.toLowerCase().includes(q))
+  );
 
-  // CITIZEN VIEW: Display strictly verified / user-provided Medical ID & Emergency Contacts
+  // CITIZEN VIEW
   if (isCitizen) {
     return (
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-              <Heart className="h-5 w-5 text-red-600 dark:text-red-400" />
-              My Digital Medical ID & Emergency Health Dossier
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Personal verified emergency medical parameters, pre-existing conditions, allergies, and transparent care costs
-            </p>
-          </div>
+        <PageHeader
+          title="My Digital Medical ID & Emergency Health Dossier"
+          description="Verified emergency medical parameters, allergies, emergency contacts, documents, and care invoices."
+          icon={<Heart className="h-5 w-5 text-[#DC2626]" />}
+          actions={
+            <>
+              <SecondaryButton
+                size="sm"
+                tone="blue"
+                leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+                onClick={() => setIsEditMedicalOpen(true)}
+              >
+                Update Medical Profile
+              </SecondaryButton>
+              <SecondaryButton
+                size="sm"
+                leftIcon={<Printer className="h-3.5 w-3.5" />}
+                onClick={() => window.print()}
+              >
+                Print Emergency ID Card
+              </SecondaryButton>
+            </>
+          }
+        />
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setIsEditMedicalOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 shadow-xs transition-colors"
-            >
-              <Edit3 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-              Update Medical Profile
-            </button>
-            <button
-              onClick={() => window.print()}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 shadow-xs transition-colors"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Print Emergency ID Card
-            </button>
-          </div>
-        </div>
-
-        {/* Digital ID Card Display */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Digital Medical ID & Contacts */}
           <div className="lg:col-span-6">
-            <div className="rounded-3xl border border-red-200 dark:border-red-900/40 bg-gradient-to-br from-red-50/50 via-white to-red-50/20 dark:from-red-950/20 dark:via-slate-900 dark:to-slate-900 p-6 shadow-sm space-y-5 transition-colors">
-              <div className="flex items-start justify-between border-b border-red-100 dark:border-red-900/30 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="h-12 w-12 rounded-2xl bg-red-600 text-white flex items-center justify-center font-black text-sm shadow-xs">
-                    {user?.bloodGroup || <Activity className="h-6 w-6" />}
+            <section className="rounded-xl border border-[var(--border-color)] border-t-4 border-t-[#DC2626] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5">
+              <div className="flex items-start justify-between gap-3 pb-4 border-b border-[var(--border-color)]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#DC2626] text-white font-bold text-sm tabular-nums">
+                    {user?.bloodGroup || <Activity className="h-5 w-5" />}
                   </div>
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-[var(--text-primary)] truncate">
                       {user?.fullName || 'Citizen User'}
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+                    <p className="text-xs font-mono text-[var(--text-secondary)]">
                       {user?.phoneNumber || 'Phone not provided'}
                     </p>
                   </div>
                 </div>
-                <span className="rounded-full bg-red-100 dark:bg-red-950/80 border border-red-200 dark:border-red-800 px-2.5 py-1 text-[10px] font-bold text-red-700 dark:text-red-300 uppercase">
-                  Blood Group: {user?.bloodGroup ? user.bloodGroup : 'Not provided.'}
+                <span className="rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 text-[11px] font-bold text-[#DC2626] dark:text-rose-300 shrink-0">
+                  Blood: {user?.bloodGroup || 'Unset'}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 text-xs">
-                <div className="p-3 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block mb-1">
                     Known Allergies
                   </span>
-                  <span className={user?.allergies ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-slate-500 dark:text-slate-400 italic'}>
-                    {user?.allergies ? user.allergies : 'Not provided.'}
+                  <span
+                    className={
+                      user?.allergies
+                        ? 'font-semibold text-[#DC2626] dark:text-rose-300'
+                        : 'text-[var(--text-secondary)] italic'
+                    }
+                  >
+                    {user?.allergies || 'Not provided.'}
                   </span>
                 </div>
-                <div className="p-3 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+                <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)] block mb-1">
                     Chronic Conditions
                   </span>
-                  <span className={user?.medicalConditions ? 'text-slate-800 dark:text-slate-200 font-medium' : 'text-slate-500 dark:text-slate-400 italic'}>
-                    {user?.medicalConditions ? user.medicalConditions : 'Not provided.'}
+                  <span
+                    className={
+                      user?.medicalConditions
+                        ? 'font-medium text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] italic'
+                    }
+                  >
+                    {user?.medicalConditions || 'Not provided.'}
                   </span>
                 </div>
               </div>
 
-              {/* Emergency Contacts Section */}
-              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+              {/* Emergency Contacts */}
+              <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-4 space-y-3 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">
-                    Emergency Contacts
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Verified Emergency Contacts ({contacts.length})
                   </span>
                   <button
+                    type="button"
                     onClick={() => setIsAddContactOpen(true)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] dark:text-[#38BDF8] hover:underline no-print"
                   >
-                    <UserPlus className="h-3 w-3" />
+                    <UserPlus className="h-3.5 w-3.5" />
                     Add Contact
                   </button>
                 </div>
 
                 {contacts.length === 0 ? (
-                  <p className="text-slate-500 dark:text-slate-400 italic py-1">
-                    No contacts added.
-                  </p>
+                  <p className="text-[var(--text-secondary)] italic">No contacts added yet.</p>
                 ) : (
                   <div className="space-y-2">
                     {contacts.map((contact) => (
                       <div
                         key={contact.id}
-                        className="flex items-center justify-between rounded-lg bg-slate-50 dark:bg-slate-900/80 px-2.5 py-1.5 border border-slate-100 dark:border-slate-800"
+                        className="flex items-center justify-between rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-2"
                       >
-                        <div>
-                          <p className="font-bold text-slate-900 dark:text-white">
+                        <div className="min-w-0">
+                          <p className="font-bold text-[var(--text-primary)] truncate">
                             {contact.name}{' '}
-                            <span className="text-slate-500 font-normal">({contact.relationship})</span>
+                            <span className="font-normal text-[var(--text-secondary)]">
+                              ({contact.relationship})
+                            </span>
                           </p>
-                          <p className="text-[11px] text-slate-500 font-mono">{contact.phoneNumber}</p>
+                          <p className="text-[11px] font-mono text-[var(--text-secondary)]">
+                            {contact.phoneNumber}
+                          </p>
                         </div>
-                        <button
+                        <IconButton
+                          label={`Remove contact ${contact.name}`}
+                          size="sm"
+                          tone="danger"
+                          className="no-print"
                           onClick={() => handleDeleteContact(contact.id)}
-                          title="Remove contact"
-                          className="rounded p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        </IconButton>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
 
-              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span>Protected by HIPAA & DPDP standards. Accessible exclusively during active emergencies.</span>
+              <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#10B981]" />
+                <span>
+                  Protected by HIPAA & DPDP standards. Shared with responders and receiving
+                  hospitals only during active dispatches.
+                </span>
               </div>
-            </div>
+            </section>
           </div>
 
-          {/* Right Column: Medical Documents & Care Costs */}
+          {/* Medical Documents & Care Costs */}
           <div className="lg:col-span-6 space-y-5">
-            {/* Medical Documents & Prescriptions Section */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3.5 shadow-xs transition-colors">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-                <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
-                    Medical Documents & Prescriptions
-                  </h3>
-                </div>
-                <label className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer shadow-xs transition-colors">
+            <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-color)]">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-[#2563EB]" />
+                  Medical Documents & Prescriptions
+                </h3>
+                <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white cursor-pointer transition-colors">
                   <Upload className="h-3.5 w-3.5" />
                   <span>{isUploadingFile ? 'Uploading...' : 'Upload File'}</span>
                   <input
@@ -377,112 +399,103 @@ export const PatientsPage: React.FC = () => {
               </div>
 
               {uploadError && (
-                <div className="flex items-center gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-2.5 text-xs text-rose-700 dark:text-rose-300">
+                <div className="flex items-center gap-2 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/35 p-2.5 text-xs text-[#DC2626] dark:text-rose-300">
                   <AlertCircle className="h-4 w-4 shrink-0" />
                   <span>{uploadError}</span>
                 </div>
               )}
 
-              <div className="space-y-2">
-                {documents.length === 0 ? (
-                  <div className="py-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                    <Paperclip className="h-5 w-5 mx-auto text-slate-400 mb-1" />
-                    No medical reports uploaded yet. Upload PDF reports, scans, or prescriptions (&lt;10MB).
-                  </div>
-                ) : (
-                  documents.map((doc) => (
+              {documents.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[var(--border-strong)] p-6 text-center text-xs text-[var(--text-secondary)]">
+                  <Paperclip className="h-5 w-5 mx-auto mb-1.5 opacity-60" />
+                  No medical reports uploaded yet. Upload PDF reports, scans, or prescriptions (&lt;10MB).
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {documents.map((doc) => (
                     <div
                       key={doc.id}
-                      className="flex items-center justify-between rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2.5 border border-slate-200 dark:border-slate-800 text-xs"
+                      className="flex items-center justify-between rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 text-xs"
                     >
-                      <div className="flex items-center gap-2 min-w-0 pr-2">
-                        <FileText className="h-4 w-4 shrink-0 text-indigo-500" />
+                      <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                        <FileText className="h-4 w-4 shrink-0 text-[#2563EB]" />
                         <div className="truncate">
-                          <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          <p className="font-semibold text-[var(--text-primary)] truncate">
                             {doc.originalFileName || doc.fileName}
                           </p>
-                          <p className="text-[10px] text-slate-400">
-                            {((doc.fileSizeBytes || 0) / 1024).toFixed(1)} KB · {new Date(doc.createdAt).toLocaleDateString()}
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            {((doc.fileSizeBytes || 0) / 1024).toFixed(1)} KB ·{' '}
+                            {new Date(doc.createdAt).toLocaleDateString()}
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <a
                           href={doc.fileUrl || fileApi.getDownloadUrl(doc.id)}
                           target="_blank"
                           rel="noreferrer"
-                          className="rounded-lg p-1.5 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
-                          title="View / Download"
+                          title="Download document"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] text-[#2563EB] hover:bg-blue-50 dark:hover:bg-blue-950/40"
                         >
                           <Download className="h-3.5 w-3.5" />
                         </a>
-                        <button
-                          onClick={() => handleDeleteDocument(doc.id)}
-                          className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50"
-                          title="Delete Document"
+                        <IconButton
+                          label={`Delete ${doc.originalFileName || doc.fileName}`}
+                          size="sm"
+                          tone="danger"
+                          onClick={() => setDeleteDocId(doc.id)}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        </IconButton>
                       </div>
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
 
-              <p className="text-[10px] text-slate-400 dark:text-slate-500">
-                Files are securely encrypted in cloud storage with signed access URLs for emergency handoffs.
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Files are encrypted in cloud storage with signed URL access during trauma handoffs.
               </p>
-            </div>
+            </section>
 
-            {/* Transparent Medical Expenses History */}
-            <div className="space-y-4">
-              <h3 className="text-xs font-bold tracking-wider uppercase text-slate-700 dark:text-slate-300 flex items-center gap-2">
-                <CreditCard className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                Transparent Emergency Care Costs & Invoices
+            {/* Transparent Care Costs */}
+            <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-3.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2 pb-2 border-b border-[var(--border-color)]">
+                <CreditCard className="h-4 w-4 text-[#2563EB]" />
+                Emergency Care Costs & Invoices
               </h3>
 
-            {expenses.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center bg-white dark:bg-slate-900">
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No emergency hospitalization or ambulance service expenses recorded.
+              {expenses.length === 0 ? (
+                <p className="py-5 text-center text-xs text-[var(--text-secondary)]">
+                  No emergency hospitalization or ambulance expenses recorded.
                 </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {expenses.map((exp) => (
-                  <div
-                    key={exp.id}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs flex items-center justify-between"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+              ) : (
+                <div className="space-y-2.5">
+                  {expenses.map((exp) => (
+                    <div
+                      key={exp.id}
+                      className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
                           {exp.description}
-                        </span>
-                        <span className="rounded bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800 px-2 py-0.5 text-[10px] font-bold">
-                          {exp.category}
-                        </span>
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                          {exp.category} · Invoice #{exp.id} ·{' '}
+                          {new Date(exp.createdAt).toLocaleDateString()}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        Invoice ID: #{exp.id} · {new Date(exp.createdAt).toLocaleDateString()}
-                      </p>
-                    </div>
-
-                    <div className="text-right">
-                      <span className="text-base font-bold text-slate-900 dark:text-white">
-                        ₹{exp.amount.toFixed(2)}
-                      </span>
-                      <div className="mt-1">
-                        <span className="rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-bold">
-                          {exp.status}
-                        </span>
+                      <div className="text-right shrink-0 space-y-1">
+                        <p className="text-sm font-bold text-[var(--text-primary)] tabular-nums">
+                          ₹{exp.amount.toFixed(2)}
+                        </p>
+                        <StatusBadge status={exp.status} />
                       </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
         </div>
 
@@ -491,20 +504,15 @@ export const PatientsPage: React.FC = () => {
           isOpen={isEditMedicalOpen}
           onClose={() => setIsEditMedicalOpen(false)}
           title="Update Medical Profile"
-          subtitle="Voluntarily record your verified emergency medical parameters"
-          maxWidth="md"
+          subtitle="Record verified emergency medical parameters"
+          maxWidth="sm"
         >
           <form onSubmit={handleUpdateMedicalProfile} className="space-y-4">
-            <div>
-              <label htmlFor="editBloodGroup" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Blood Group
-              </label>
-              <select
+            <FormField label="Blood Group" htmlFor="editBloodGroup">
+              <FormSelect
                 id="editBloodGroup"
-                name="bloodGroup"
                 value={editBloodGroup}
                 onChange={(e) => setEditBloodGroup(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               >
                 <option value="">Not provided</option>
                 <option value="A+">A+</option>
@@ -515,280 +523,263 @@ export const PatientsPage: React.FC = () => {
                 <option value="AB-">AB-</option>
                 <option value="O+">O+</option>
                 <option value="O-">O-</option>
-              </select>
-            </div>
+              </FormSelect>
+            </FormField>
 
-            <div>
-              <label htmlFor="editAllergies" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Known Allergies
-              </label>
-              <input
+            <FormField label="Known Allergies" htmlFor="editAllergies">
+              <FormInput
                 id="editAllergies"
-                name="allergies"
                 type="text"
                 value={editAllergies}
                 onChange={(e) => setEditAllergies(e.target.value)}
-                placeholder="e.g. Penicillin, Peanuts (leave empty if none)"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                placeholder="e.g. Penicillin, Peanuts"
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="editConditions" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Chronic Medical Conditions
-              </label>
-              <input
+            <FormField label="Chronic Medical Conditions" htmlFor="editConditions">
+              <FormInput
                 id="editConditions"
-                name="medicalConditions"
                 type="text"
                 value={editConditions}
                 onChange={(e) => setEditConditions(e.target.value)}
-                placeholder="e.g. Hypertension, Diabetes (leave empty if none)"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
+                placeholder="e.g. Hypertension, Diabetes"
               />
-            </div>
+            </FormField>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsEditMedicalOpen(false)}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-color)]">
+              <SecondaryButton size="sm" onClick={() => setIsEditMedicalOpen(false)}>
                 Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isUpdatingProfile}
-                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {isUpdatingProfile ? 'Saving...' : 'Save Profile'}
-              </button>
+              </SecondaryButton>
+              <PrimaryButton type="submit" size="sm" isLoading={isUpdatingProfile}>
+                Save Profile
+              </PrimaryButton>
             </div>
           </form>
         </Modal>
 
-        {/* Add Emergency Contact Modal */}
+        {/* Add Contact Modal */}
         <Modal
           isOpen={isAddContactOpen}
           onClose={() => setIsAddContactOpen(false)}
           title="Add Emergency Contact"
-          subtitle="Contacts will receive immediate SMS/call alerts during detected accidents"
-          maxWidth="md"
+          subtitle="Contacts receive immediate alerts during active emergencies"
+          maxWidth="sm"
         >
           <form onSubmit={handleAddContact} className="space-y-4">
-            <div>
-              <label htmlFor="contactName" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Full Name *
-              </label>
-              <input
+            <FormField label="Full Name" htmlFor="contactName" required>
+              <FormInput
                 id="contactName"
-                name="contactName"
                 type="text"
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
                 placeholder="e.g. Ramesh Kumar"
                 required
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="contactRelation" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Relationship
-              </label>
-              <input
+            <FormField label="Relationship" htmlFor="contactRelation">
+              <FormInput
                 id="contactRelation"
-                name="contactRelation"
                 type="text"
                 value={contactRelation}
                 onChange={(e) => setContactRelation(e.target.value)}
                 placeholder="e.g. Brother, Parent, Spouse"
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
-            </div>
+            </FormField>
 
-            <div>
-              <label htmlFor="contactPhone" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                Phone Number *
-              </label>
-              <input
+            <FormField label="Phone Number" htmlFor="contactPhone" required>
+              <FormInput
                 id="contactPhone"
-                name="contactPhone"
                 type="tel"
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 placeholder="+91 98765 43210"
                 required
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-blue-500"
               />
-            </div>
+            </FormField>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsAddContactOpen(false)}
-                className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-color)]">
+              <SecondaryButton size="sm" onClick={() => setIsAddContactOpen(false)}>
                 Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isAddingContact}
-                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {isAddingContact ? 'Adding...' : 'Add Contact'}
-              </button>
+              </SecondaryButton>
+              <PrimaryButton type="submit" size="sm" isLoading={isAddingContact}>
+                Add Contact
+              </PrimaryButton>
             </div>
           </form>
         </Modal>
+
+        <ConfirmationDialog
+          isOpen={deleteDocId !== null}
+          onClose={() => setDeleteDocId(null)}
+          onConfirm={handleConfirmDeleteDocument}
+          title="Delete Medical Document?"
+          description="This permanently removes the file from encrypted storage. First responders will no longer see it during handoffs."
+          confirmLabel="Delete Document"
+          tone="danger"
+        />
       </div>
     );
   }
 
-  // ADMIN / HOSPITAL STAFF VIEW: Authorized Directory
+  // ADMIN / STAFF DIRECTORY VIEW
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
-            <Users className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-            Patient Clinical Registry & Care Dossiers
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Authorized registry of registered patients, blood groupings, chronic diagnoses, and verified emergency care logs
-          </p>
-        </div>
+      <PageHeader
+        title="Patient Clinical Registry & Care Dossiers"
+        description="Registered citizens, verified blood groups, chronic medical notes, and emergency billing history."
+        icon={<Users className="h-5 w-5 text-[#2563EB]" />}
+      />
+
+      <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <SearchInput
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder="Search by patient name, email, blood group, or condition..."
+          className="flex-1 max-w-md"
+        />
+        <span className="text-xs font-medium text-[var(--text-secondary)]">
+          Showing {filteredPatients.length} registered patients
+        </span>
       </div>
 
-      {/* Search Bar */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs transition-colors">
-        <div className="relative max-w-md">
-          <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by patient name, email, blood group, or condition..."
-            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-10 pr-3.5 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:border-blue-500 focus:outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Patients Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filteredPatients.map((patient) => (
-          <div
-            key={patient.id}
-            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4 hover:border-slate-300 dark:hover:border-slate-700 transition-all"
-          >
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400 border border-blue-200 dark:border-blue-800/40 font-bold text-xs">
-                  {patient.bloodGroup ? patient.bloodGroup : 'N/A'}
+      {filteredPatients.length === 0 ? (
+        <EmptyState
+          icon={<Users className="h-5 w-5" />}
+          title="No patients match search criteria"
+          description="Try clearing the search query or checking patient spelling."
+        />
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredPatients.map((patient) => (
+            <article
+              key={patient.id}
+              className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 flex flex-col justify-between gap-4 hover:border-[var(--border-strong)] transition-colors"
+            >
+              <div className="space-y-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/35 text-xs font-bold text-[#2563EB] dark:text-blue-300">
+                      {patient.bloodGroup || 'N/A'}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-[var(--text-primary)] truncate">
+                        {patient.fullName}
+                      </h3>
+                      <p className="text-xs font-mono text-[var(--text-secondary)] truncate">
+                        {patient.phoneNumber || 'Phone unlisted'}
+                      </p>
+                    </div>
+                  </div>
+                  <StatusBadge status="CITIZEN" variant="role" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
-                    {patient.fullName}
-                  </h3>
-                  <p className="text-xs text-slate-500 font-mono mt-0.5">{patient.phoneNumber || 'Phone unlisted'}</p>
+
+                <div className="space-y-1.5 text-xs pt-3 border-t border-[var(--border-color)]">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--text-secondary)]">Blood Group</span>
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {patient.bloodGroup || 'Not provided'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--text-secondary)]">Allergies</span>
+                    <span className="font-semibold text-[#DC2626] dark:text-rose-300">
+                      {patient.allergies || 'Not recorded'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--text-secondary)]">Conditions</span>
+                    <span className="font-medium text-[var(--text-primary)]">
+                      {patient.medicalConditions || 'None recorded'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--text-secondary)]">Account</span>
+                    <span className="truncate max-w-[165px] font-mono text-[11px] text-[var(--text-secondary)]">
+                      {patient.email}
+                    </span>
+                  </div>
                 </div>
               </div>
-              <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-700 dark:text-slate-300">
-                CITIZEN
-              </span>
-            </div>
 
-            <div className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Blood Group:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200">{patient.bloodGroup || 'Not provided'}</span>
+              <div className="flex items-center gap-2 pt-3 border-t border-[var(--border-color)]">
+                <SecondaryButton
+                  size="sm"
+                  fullWidth
+                  leftIcon={<FileText className="h-3.5 w-3.5 text-[#2563EB]" />}
+                  onClick={() => openIdCard(patient)}
+                >
+                  Medical ID
+                </SecondaryButton>
+                <SecondaryButton
+                  size="sm"
+                  fullWidth
+                  leftIcon={<CreditCard className="h-3.5 w-3.5 text-[#10B981]" />}
+                  onClick={() => openExpensesModal(patient)}
+                >
+                  Expenses
+                </SecondaryButton>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Allergies:</span>
-                <span className="text-rose-600 dark:text-rose-400 font-semibold">{patient.allergies || 'Not recorded'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Conditions:</span>
-                <span className="font-medium text-slate-800 dark:text-slate-200">{patient.medicalConditions || 'None recorded'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Account:</span>
-                <span className="truncate max-w-[160px] text-slate-500 font-mono text-[11px]">{patient.email}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <button
-                onClick={() => openIdCard(patient)}
-                className="flex-1 flex items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50"
-              >
-                <FileText className="h-3.5 w-3.5 text-blue-600" />
-                <span>Medical ID</span>
-              </button>
-
-              <button
-                onClick={() => openExpensesModal(patient)}
-                className="flex-1 flex items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50"
-              >
-                <CreditCard className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Expenses</span>
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
+            </article>
+          ))}
+        </div>
+      )}
 
       {/* ID Card Modal */}
       <Modal
         isOpen={isIdCardOpen}
         onClose={() => setIsIdCardOpen(false)}
         title="Digital Emergency Health ID Card"
-        subtitle="Verified Emergency Medical Dossier"
-        maxWidth="md"
+        subtitle="Verified Patient Medical Dossier"
+        maxWidth="sm"
       >
         {selectedPatient && (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-5 space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
+          <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
               <div>
-                <h4 className="text-base font-bold text-slate-900 dark:text-white">
+                <h4 className="text-base font-bold text-[var(--text-primary)]">
                   {selectedPatient.fullName}
                 </h4>
-                <p className="text-xs text-slate-500 font-mono">{selectedPatient.phoneNumber || 'Phone unlisted'}</p>
+                <p className="text-xs font-mono text-[var(--text-secondary)]">
+                  {selectedPatient.phoneNumber || 'Phone unlisted'}
+                </p>
               </div>
-              <div className="h-10 w-10 rounded-xl bg-red-600 text-white flex items-center justify-center font-bold text-xs">
+              <div className="h-10 w-10 rounded-lg bg-[#DC2626] text-white flex items-center justify-center font-bold text-xs">
                 {selectedPatient.bloodGroup || 'N/A'}
               </div>
             </div>
 
             <div className="space-y-2 text-xs">
-              <div>
-                <span className="text-slate-400">Blood Group:</span>{' '}
-                <span className="font-semibold text-slate-900 dark:text-white">{selectedPatient.bloodGroup || 'Not provided'}</span>
-              </div>
-              <div>
-                <span className="text-slate-400">Allergies:</span>{' '}
-                <span className="text-rose-600 font-bold">{selectedPatient.allergies || 'Not recorded'}</span>
-              </div>
-              <div>
-                <span className="text-slate-400">Medical Conditions:</span>{' '}
-                <span className="text-slate-800 dark:text-slate-200 font-medium">
+              <p>
+                <span className="text-[var(--text-secondary)]">Blood Group: </span>
+                <strong className="text-[var(--text-primary)]">
+                  {selectedPatient.bloodGroup || 'Not provided'}
+                </strong>
+              </p>
+              <p>
+                <span className="text-[var(--text-secondary)]">Allergies: </span>
+                <strong className="text-[#DC2626] dark:text-rose-300">
+                  {selectedPatient.allergies || 'Not recorded'}
+                </strong>
+              </p>
+              <p>
+                <span className="text-[var(--text-secondary)]">Conditions: </span>
+                <strong className="text-[var(--text-primary)]">
                   {selectedPatient.medicalConditions || 'None recorded'}
+                </strong>
+              </p>
+              <p>
+                <span className="text-[var(--text-secondary)]">Email: </span>
+                <span className="font-mono text-[var(--text-secondary)]">
+                  {selectedPatient.email}
                 </span>
-              </div>
-              <div>
-                <span className="text-slate-400">Email:</span>{' '}
-                <span className="text-slate-500 font-mono">{selectedPatient.email}</span>
-              </div>
+              </p>
             </div>
 
             <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setIsIdCardOpen(false)}
-                className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
-              >
+              <PrimaryButton size="sm" onClick={() => setIsIdCardOpen(false)}>
                 Close Dossier
-              </button>
+              </PrimaryButton>
             </div>
           </div>
         )}
@@ -798,35 +789,39 @@ export const PatientsPage: React.FC = () => {
       <Modal
         isOpen={isExpensesModalOpen}
         onClose={() => setIsExpensesModalOpen(false)}
-        title={`Medical Care Costs — ${selectedPatient?.fullName}`}
-        subtitle="Transparent Hospitalization & Dispatch Billing History"
+        title={`Medical Care Costs — ${selectedPatient?.fullName || ''}`}
+        subtitle="Hospitalization & Dispatch Billing History"
         maxWidth="lg"
       >
         <div className="space-y-4">
-          <div className="flex justify-between items-center">
-            <span className="text-xs text-slate-500">Verified Billing Statements</span>
-            <button
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-[var(--text-secondary)]">Verified Billing Records</span>
+            <PrimaryButton
+              size="sm"
+              leftIcon={<PlusCircle className="h-3.5 w-3.5" />}
               onClick={() => setIsAddExpenseOpen(true)}
-              className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
             >
-              <PlusCircle className="h-3.5 w-3.5" />
               Add Care Charge
-            </button>
+            </PrimaryButton>
           </div>
 
           <div className="space-y-2">
             {expenses.map((exp) => (
               <div
                 key={exp.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 bg-white dark:bg-slate-900 flex items-center justify-between text-xs"
+                className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 flex items-center justify-between text-xs"
               >
                 <div>
-                  <p className="font-bold text-slate-900 dark:text-white">{exp.description}</p>
-                  <p className="text-slate-400 text-[11px]">{exp.category} · #{exp.id}</p>
+                  <p className="font-bold text-[var(--text-primary)]">{exp.description}</p>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    {exp.category} · #{exp.id}
+                  </p>
                 </div>
-                <div className="text-right">
-                  <p className="font-bold text-slate-900 dark:text-white">₹{exp.amount.toFixed(2)}</p>
-                  <Badge status={exp.status} />
+                <div className="text-right space-y-1">
+                  <p className="font-bold text-[var(--text-primary)] tabular-nums">
+                    ₹{exp.amount.toFixed(2)}
+                  </p>
+                  <StatusBadge status={exp.status} />
                 </div>
               </div>
             ))}
@@ -839,73 +834,51 @@ export const PatientsPage: React.FC = () => {
         isOpen={isAddExpenseOpen}
         onClose={() => setIsAddExpenseOpen(false)}
         title="Add Emergency Care Charge"
-        subtitle="Log transparent service expense for patient care"
-        maxWidth="md"
+        subtitle="Log verified service expense for patient care"
+        maxWidth="sm"
       >
         <form onSubmit={handleAddExpense} className="space-y-4">
-          <div>
-            <label htmlFor="expenseCategory" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Category
-            </label>
-            <select
-              id="expenseCategory"
-              name="category"
+          <FormField label="Category" htmlFor="expenseCat">
+            <FormSelect
+              id="expenseCat"
               value={expenseCategory}
               onChange={(e) => setExpenseCategory(e.target.value as any)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
             >
               <option value="AMBULANCE">Emergency Ambulance Transit</option>
               <option value="EMERGENCY_ICU">ICU Trauma Stabilization</option>
               <option value="MEDICATION">Critical Medication & Infusion</option>
-            </select>
-          </div>
+            </FormSelect>
+          </FormField>
 
-          <div>
-            <label htmlFor="expenseDesc" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Description
-            </label>
-            <input
+          <FormField label="Description" htmlFor="expenseDesc" required>
+            <FormInput
               id="expenseDesc"
-              name="description"
               type="text"
               value={expenseDesc}
               onChange={(e) => setExpenseDesc(e.target.value)}
-              placeholder="e.g. ALS Ambulance Oxygen Support & Monitoring"
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              placeholder="e.g. ALS Ambulance Oxygen Support"
               required
             />
-          </div>
+          </FormField>
 
-          <div>
-            <label htmlFor="expenseAmount" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Amount (INR)
-            </label>
-            <input
-              id="expenseAmount"
-              name="amount"
+          <FormField label="Amount (INR)" htmlFor="expenseAmt" required>
+            <FormInput
+              id="expenseAmt"
               type="number"
               step="any"
               value={expenseAmount}
               onChange={(e) => setExpenseAmount(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
               required
             />
-          </div>
+          </FormField>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setIsAddExpenseOpen(false)}
-              className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300"
-            >
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-color)]">
+            <SecondaryButton size="sm" onClick={() => setIsAddExpenseOpen(false)}>
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
-            >
+            </SecondaryButton>
+            <PrimaryButton type="submit" size="sm">
               Save Charge
-            </button>
+            </PrimaryButton>
           </div>
         </form>
       </Modal>
