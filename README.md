@@ -144,15 +144,18 @@ Emergency-Alert-and-Hospital-Assistance-System/
 - **Flutter SDK:** Version 3.20+ (for mobile app)
 
 ### 1. Backend Setup & Startup
-You can launch the backend either from the repository root or from the `backend/` directory:
+You can launch the backend either from the repository root or from the `backend/` directory (it reads `SPRING_PROFILES_ACTIVE` from `backend/.env`; quote `-D...` flags in Windows PowerShell):
 
 ```bash
-# Option A: From repository root (uses MySQL profile from backend/.env, or override via -Dspring-boot.run.profiles=dev)
-mvn -f backend/pom.xml spring-boot:run -Dspring-boot.run.profiles=mysql
+# Option A: From repository root (defaults to active profile in backend/.env)
+mvn -f backend/pom.xml spring-boot:run
+
+# Override profile explicitly (quoted for Windows PowerShell 5.1 compatibility)
+mvn -f backend/pom.xml spring-boot:run "-Dspring-boot.run.profiles=dev"
 
 # Option B: Directly from backend directory
 cd backend
-mvn spring-boot:run -Dspring-boot.run.profiles=mysql
+mvn spring-boot:run
 ```
 The backend starts on `http://localhost:8080`. Access Swagger UI at `http://localhost:8080/swagger-ui.html`.
 
