@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
@@ -134,9 +133,10 @@ class AiAssistantNotifier extends StateNotifier<AiAssistantState> {
 
       throw Exception('Unexpected AI triage response');
     } catch (e) {
-      final errText = e is DioException && e.message != null
-          ? e.message!
-          : 'Unable to reach Gemini AI triage service. Check your internet connection and retry.';
+      final errText = ApiClient.formatError(
+        e,
+        'Unable to reach Gemini AI triage service. Check your internet connection and retry.',
+      );
       final errorMsg = ChatMessage(
         sender: 'ai',
         text: errText,

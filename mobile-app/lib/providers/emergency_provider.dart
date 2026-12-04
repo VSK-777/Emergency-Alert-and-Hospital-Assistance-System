@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,6 +81,7 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
   final ApiClient apiClient;
   final LocalStore localStore;
   final SyncService syncService;
+  final bool isAuthenticated;
   Timer? _countdownTimer;
   Timer? _pollTimer;
   final Set<String> _seenIncidentIds = {};
@@ -90,9 +90,12 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
     required this.apiClient,
     required this.localStore,
     required this.syncService,
+    required this.isAuthenticated,
   }) : super(EmergencyState()) {
     _fetchGpsLocation();
-    _startLiveMonitoring();
+    if (isAuthenticated) {
+      _startLiveMonitoring();
+    }
   }
 
   Future<void> _fetchGpsLocation() async {
@@ -151,6 +154,11 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
   }
 
   Future<void> refreshIncidents() async {
+    final token = await localStore.getToken();
+    if (token == null || token.isEmpty) {
+      if (mounted) state = state.copyWith(isSyncing: false);
+      return;
+    }
     state = state.copyWith(isSyncing: true);
     try {
       final response = await apiClient.dio.get(ApiEndpoints.emergencies);
@@ -178,12 +186,14 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
         }
         return;
       }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         state = state.copyWith(
           isSyncing: false,
-          statusMessage:
-              'Unable to refresh live emergencies. Online connection required.',
+          statusMessage: ApiClient.formatError(
+            e,
+            'Unable to refresh live emergencies. Online connection required.',
+          ),
         );
       }
       return;
@@ -194,6 +204,8 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
   }
 
   Future<void> checkActiveEmergencies() async {
+    final token = await localStore.getToken();
+    if (token == null || token.isEmpty) return;
     try {
       final response = await apiClient.dio.get(ApiEndpoints.activeEmergencies);
       if (response.statusCode == 200 && response.data is List) {
@@ -369,9 +381,10 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
         ),
       );
     } catch (e) {
-      final errMsg = e is DioException && e.message != null
-          ? e.message!
-          : 'Unable to reach emergency server. Ensure internet connection and retry.';
+      final errMsg = ApiClient.formatError(
+        e,
+        'Unable to reach emergency server. Ensure internet connection and retry.',
+      );
       state = state.copyWith(
         statusMessage: errMsg,
         activeIncident: incident.copyWith(
@@ -395,9 +408,13 @@ final emergencyNotifierProvider =
       final apiClient = ref.watch(apiClientProvider);
       final localStore = ref.watch(localStoreProvider);
       final syncService = ref.watch(syncServiceProvider);
+      final isAuthenticated = ref.watch(
+        authNotifierProvider.select((s) => s.isAuthenticated),
+      );
       return EmergencyNotifier(
         apiClient: apiClient,
         localStore: localStore,
         syncService: syncService,
+        isAuthenticated: isAuthenticated,
       );
     });

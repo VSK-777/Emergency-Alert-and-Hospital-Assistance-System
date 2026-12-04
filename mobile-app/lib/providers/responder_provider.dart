@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/constants/vvit_constants.dart';
@@ -89,9 +88,10 @@ class ResponderNotifier extends StateNotifier<ResponderState> {
         errorMessage: 'Unexpected response while loading responders.',
       );
     } catch (e) {
-      final msg = e is DioException && e.message != null
-          ? e.message!
-          : 'Unable to load responders. Active internet connection required.';
+      final msg = ApiClient.formatError(
+        e,
+        'Unable to load responders. Active internet connection required.',
+      );
       state = state.copyWith(isLoading: false, errorMessage: msg);
     }
   }
@@ -149,6 +149,7 @@ class ResponderNotifier extends StateNotifier<ResponderState> {
 
 final responderNotifierProvider =
     StateNotifierProvider<ResponderNotifier, ResponderState>((ref) {
+      ref.watch(authNotifierProvider.select((s) => s.isAuthenticated));
       final apiClient = ref.watch(apiClientProvider);
       return ResponderNotifier(apiClient: apiClient);
     });

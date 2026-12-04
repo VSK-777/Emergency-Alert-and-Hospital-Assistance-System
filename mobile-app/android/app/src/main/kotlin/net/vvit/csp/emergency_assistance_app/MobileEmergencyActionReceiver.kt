@@ -68,8 +68,8 @@ class MobileEmergencyActionReceiver : BroadcastReceiver() {
             try {
                 val url = URL(endpoint)
                 val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 3000
-                conn.readTimeout = 3000
+                conn.connectTimeout = 30000
+                conn.readTimeout = 30000
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.responseCode
@@ -90,8 +90,8 @@ class MobileEmergencyActionReceiver : BroadcastReceiver() {
                 "source": "MOBILE_SOS",
                 "detectionReason": "Explicit SOS help requested from phone emergency notification",
                 "detectionScore": 1.0,
-                "latitude": 16.3567,
-                "longitude": 80.5253,
+                "latitude": 16.3435,
+                "longitude": 80.5243,
                 "userEmail": "vajjhasaikrishna@gmail.com"
             }
         """.trimIndent()
@@ -100,8 +100,8 @@ class MobileEmergencyActionReceiver : BroadcastReceiver() {
             try {
                 val url = URL(endpoint)
                 val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 3000
-                conn.readTimeout = 3000
+                conn.connectTimeout = 30000
+                conn.readTimeout = 30000
                 conn.requestMethod = "POST"
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.doOutput = true

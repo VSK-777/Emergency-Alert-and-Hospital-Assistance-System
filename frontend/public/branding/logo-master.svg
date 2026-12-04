@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 620" width="760" height="620">
+<g transform="translate(200, 28) scale(0.703125)">
+
+  <defs>
+    <mask id="crossCut_stk_light">
+      <rect x="0" y="0" width="512" height="512" fill="white" />
+      <path d="M 146 268 L 204 268 L 228 220 L 254 318 L 280 242 L 298 268 L 366 268" fill="none" stroke="black" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" />
+    </mask>
+  </defs>
+  <g id="emblem-stk_light">
+    <!-- Connected Telemetry Signal Arc -->
+    <path d="M 206 66 A 68 68 0 0 1 306 66" fill="none" stroke="#20C7D9" stroke-width="15" stroke-linecap="round" />
+    <!-- Protective Shield Architecture -->
+    <path d="M 256 106 C 322 106 382 122 414 146 C 418 150 420 156 420 164 L 420 248 C 420 354 344 426 256 462 C 168 426 92 354 92 248 L 92 164 C 92 156 94 150 98 146 C 130 122 190 106 256 106 Z" fill="#102A43" stroke="#1677FF" stroke-width="18" stroke-linejoin="round" />
+    <!-- Crown Beacon Housing Notch & Active Telemetry Node -->
+    <circle cx="256" cy="106" r="24" fill="#102A43" />
+    <circle cx="256" cy="106" r="14" fill="#20C7D9" />
+    <!-- Precision Medical Cross with Integrated Pulse Channel -->
+    <g mask="url(#crossCut_stk_light)">
+      <rect x="222" y="162" width="68" height="212" rx="16" fill="#FFFFFF" />
+      <rect x="150" y="234" width="212" height="68" rx="16" fill="#FFFFFF" />
+    </g>
+    <!-- Unified Vital Heartbeat & Connected Response Trace -->
+    <path d="M 152 268 L 204 268 L 228 220 L 254 318 L 280 242 L 298 268" fill="none" stroke="#E53945" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M 298 268 L 360 268" fill="none" stroke="#20C7D9" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="360" cy="268" r="9" fill="#20C7D9" />
+  </g>
+  </g>
+  <text x="380" y="458" text-anchor="middle" fill="#102A43" font-family="'Inter', 'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="52" font-weight="800" letter-spacing="-1">Emergency Alert</text>
+  <text x="380" y="512" text-anchor="middle" fill="#1677FF" font-family="'Inter', 'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="34" font-weight="600" letter-spacing="-0.2">&amp; Hospital Assistance System</text>
+  <text x="380" y="558" text-anchor="middle" fill="#486581" font-family="'Inter', 'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="600" letter-spacing="2.4">EVERY SECOND MATTERS  •  CONNECTED HEALTHCARE</text>
+</svg>

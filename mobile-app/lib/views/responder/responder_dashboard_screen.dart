@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/constants/vvit_constants.dart';
 import '../../core/theme/app_icons.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/responder_provider.dart';
@@ -23,7 +24,12 @@ class ResponderDashboardScreen extends ConsumerWidget {
             tooltip: 'Refresh Active Alerts',
             icon: const Icon(Icons.refresh),
             onPressed: () {
-              // Real refresh of active alerts
+              ref
+                  .read(responderNotifierProvider.notifier)
+                  .loadNearbyResponders(
+                    VvitConstants.campusLatitude,
+                    VvitConstants.campusLongitude,
+                  );
             },
           ),
         ],
@@ -33,6 +39,29 @@ class ResponderDashboardScreen extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (responderState.errorMessage != null)
+              Container(
+                padding: const EdgeInsets.all(10),
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.red.shade200),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline, color: Colors.red, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        responderState.errorMessage!,
+                        style: const TextStyle(fontSize: 12, color: Colors.red),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
             // Volunteer Profile Card
             Container(
               padding: const EdgeInsets.all(16),

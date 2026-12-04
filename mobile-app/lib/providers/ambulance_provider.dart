@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
@@ -62,9 +61,10 @@ class AmbulanceNotifier extends StateNotifier<AmbulanceState> {
         errorMessage: 'Unexpected server response while loading fleet.',
       );
     } catch (e) {
-      final msg = e is DioException && e.message != null
-          ? e.message!
-          : 'Unable to reach fleet server. Online connection required.';
+      final msg = ApiClient.formatError(
+        e,
+        'Unable to reach fleet server. Online connection required.',
+      );
       state = state.copyWith(isLoading: false, errorMessage: msg);
     }
   }
@@ -112,9 +112,10 @@ class AmbulanceNotifier extends StateNotifier<AmbulanceState> {
       );
       return true;
     } catch (e) {
-      final msg = e is DioException && e.message != null
-          ? e.message!
-          : 'Failed to update ambulance status online.';
+      final msg = ApiClient.formatError(
+        e,
+        'Failed to update ambulance status online.',
+      );
       state = state.copyWith(errorMessage: msg);
       return false;
     }
@@ -123,6 +124,7 @@ class AmbulanceNotifier extends StateNotifier<AmbulanceState> {
 
 final ambulanceNotifierProvider =
     StateNotifierProvider<AmbulanceNotifier, AmbulanceState>((ref) {
+      ref.watch(authNotifierProvider.select((s) => s.isAuthenticated));
       final apiClient = ref.watch(apiClientProvider);
       return AmbulanceNotifier(apiClient: apiClient);
     });

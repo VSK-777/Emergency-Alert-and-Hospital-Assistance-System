@@ -24,9 +24,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   void _handleEmailLogin() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (email.isEmpty || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please enter both email address and password.'),
+        ),
+      );
+      return;
+    }
+
     final success = await ref
         .read(authNotifierProvider.notifier)
-        .login(_emailController.text.trim(), _passwordController.text);
+        .login(email, password);
     if (success && mounted) {
       context.go('/home');
     }
@@ -120,6 +131,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         border: OutlineInputBorder(),
                       ),
                       keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
                     ),
                     const SizedBox(height: 14),
                     TextField(
@@ -130,6 +142,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         border: OutlineInputBorder(),
                       ),
                       obscureText: true,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) {
+                        if (!authState.isLoading) _handleEmailLogin();
+                      },
                     ),
                     const SizedBox(height: 18),
                     ElevatedButton.icon(
@@ -141,10 +157,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                       ),
-                      icon: const Icon(Icons.login),
+                      icon: authState.isLoading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(Icons.login),
                       label: Text(
                         authState.isLoading
-                            ? 'Authenticating...'
+                            ? 'Connecting to Cloud Server...'
                             : 'Sign In to Emergency Grid',
                         style: const TextStyle(
                           fontSize: 15,
@@ -153,6 +178,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                       onPressed: authState.isLoading ? null : _handleEmailLogin,
                     ),
+                    if (authState.isLoading) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Waking cloud server if idle. First request may take up to 30–45s.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textSecondaryLight,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -188,7 +224,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               children: [
                 const Text("Don't have an account?"),
                 TextButton(
-                  onPressed: () => context.push('/register'),
+                  onPressed: () {
+                    ref.read(authNotifierProvider.notifier).clearError();
+                    context.push('/register');
+                  },
                   child: const Text('Register New Account'),
                 ),
               ],

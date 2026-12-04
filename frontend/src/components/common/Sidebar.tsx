@@ -122,11 +122,11 @@ export const Sidebar: React.FC = () => {
           <div className="flex items-center gap-3 overflow-hidden">
             <BrandIcon size={38} variant="container" withGlow />
             <div className="min-w-0">
-              <h2 className="text-xs font-bold tracking-tight text-slate-900 dark:text-white uppercase truncate">
+              <h2 className="text-xs font-extrabold tracking-tight text-[#102A43] dark:text-white truncate">
                 Emergency Alert
               </h2>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">
-                Hospital Assistance System
+              <p className="text-[10px] text-[#1677FF] dark:text-[#20C7D9] font-semibold truncate">
+                &amp; Hospital Assistance System
               </p>
             </div>
           </div>

@@ -31,6 +31,35 @@ class AmbulanceScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (ambState.errorMessage != null)
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.red.shade200),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline, color: Colors.red, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              ambState.errorMessage!,
+                              style: const TextStyle(fontSize: 12, color: Colors.red),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => ref
+                                .read(ambulanceNotifierProvider.notifier)
+                                .loadAmbulances(),
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+
                   // Active Dispatched Unit Card
                   if (ambState.activeAmbulance != null)
                     _buildActiveAmbulanceCard(

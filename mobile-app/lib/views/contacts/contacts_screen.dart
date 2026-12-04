@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/constants/api_endpoints.dart';
+import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/emergency_contact_model.dart';
 import '../../providers/auth_provider.dart';
@@ -83,7 +84,10 @@ class ContactsScreen extends ConsumerWidget {
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          'Failed to save contact online: $e',
+                          ApiClient.formatError(
+                            e,
+                            'Failed to save contact online.',
+                          ),
                         ),
                       ),
                     );

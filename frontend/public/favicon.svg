@@ -1,44 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
-  <defs>
-    <linearGradient id="glyphShieldFill" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#1E293B" stop-opacity="0.95" />
-      <stop offset="100%" stop-color="#090E17" stop-opacity="0.98" />
-    </linearGradient>
-    <linearGradient id="glyphShieldRim" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8" />
-      <stop offset="50%" stop-color="#818CF8" />
-      <stop offset="100%" stop-color="#EF4444" />
-    </linearGradient>
-    <linearGradient id="glyphCross" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FF4D4D" />
-      <stop offset="100%" stop-color="#DC2626" />
-    </linearGradient>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<defs>
+    <mask id="crossCut_fav_root">
+      <rect x="0" y="0" width="512" height="512" fill="white" />
+      <path d="M 134 274 L 204 274 L 234 216 L 266 328 L 292 274 L 378 274" fill="none" stroke="black" stroke-width="40" stroke-linecap="round" stroke-linejoin="round" />
+    </mask>
   </defs>
-
-  <!-- Radiating Dispatch Signal Arcs -->
-  <path d="M 212, 70 A 48,48 0 0,1 300, 70" fill="none" stroke="#38BDF8" stroke-width="8" stroke-linecap="round" stroke-opacity="0.6" />
-  <path d="M 188, 44 A 78,78 0 0,1 324, 44" fill="none" stroke="#38BDF8" stroke-width="6" stroke-linecap="round" stroke-opacity="0.3" />
-
-  <!-- Shield Contour -->
-  <path d="M 256, 94 C 348, 94 420, 120 420, 202 C 420, 332 328, 420 256, 456 C 184, 420 92, 332 92, 202 C 92, 120 164, 94 256, 94 Z"
-        fill="url(#glyphShieldFill)"
-        stroke="url(#glyphShieldRim)"
-        stroke-width="12"
-        stroke-linejoin="round" />
-
-  <!-- Medical Cross Elements -->
-  <rect x="222" y="140" width="68" height="244" rx="22" fill="url(#glyphCross)" />
-  <rect x="132" y="230" width="248" height="68" rx="22" fill="url(#glyphCross)" />
-
-  <!-- Precision ECG Pulse Waveform -->
-  <path d="M 118, 264 L 192, 264 L 214, 226 L 236, 318 L 260, 172 L 286, 346 L 306, 244 L 322, 264 L 394, 264"
-        fill="none"
-        stroke="#FFFFFF"
-        stroke-width="15"
-        stroke-linecap="round"
-        stroke-linejoin="round" />
-
-  <!-- Apex Beacon -->
-  <circle cx="256" cy="94" r="12" fill="#38BDF8" />
-  <circle cx="256" cy="94" r="18" fill="none" stroke="#38BDF8" stroke-width="3" stroke-opacity="0.8" />
+  <g id="emblem-favicon" transform="translate(256, 266) scale(1.12) translate(-256, -280)">
+    <path d="M 256 106 C 322 106 382 122 414 146 C 418 150 420 156 420 164 L 420 248 C 420 354 344 426 256 462 C 168 426 92 354 92 248 L 92 164 C 92 156 94 150 98 146 C 130 122 190 106 256 106 Z" fill="#102A43" stroke="#1677FF" stroke-width="24" stroke-linejoin="round" />
+    <circle cx="256" cy="106" r="28" fill="#102A43" />
+    <circle cx="256" cy="106" r="18" fill="#20C7D9" />
+    <g mask="url(#crossCut_fav_root)">
+      <rect x="218" y="158" width="76" height="224" rx="18" fill="#FFFFFF" />
+      <rect x="144" y="232" width="224" height="76" rx="18" fill="#FFFFFF" />
+    </g>
+    <path d="M 148 274 L 204 274 L 234 216 L 266 328 L 292 274 L 364 274"
+          fill="none" stroke="#E53945" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" />
+  </g>
 </svg>

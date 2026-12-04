@@ -102,12 +102,13 @@ class BrandLogoWidget extends StatelessWidget {
       decoration: withGlow
           ? BoxDecoration(
               shape: isGlyphOnly ? BoxShape.circle : BoxShape.rectangle,
-              borderRadius: isGlyphOnly ? null : BorderRadius.circular(size * 0.25),
+              borderRadius:
+                  isGlyphOnly ? null : BorderRadius.circular(size * 0.22),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFFEF4444).withValues(alpha: 0.4),
-                  blurRadius: size * 0.35,
-                  spreadRadius: 2,
+                  color: const Color(0xFF1677FF).withValues(alpha: 0.28),
+                  blurRadius: size * 0.30,
+                  spreadRadius: 1,
                 ),
               ],
             )
@@ -129,137 +130,161 @@ class BrandLogoPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final double w = size.width;
     final double h = size.height;
-    final double scale = w / 100.0;
+    final double baseScale = w / 512.0;
 
-    // 1. Squircle Container Background (if not glyph-only)
+    // 1. Rounded-Square App Container (Primary Navy #102A43)
     if (!isGlyphOnly) {
       final RRect squircle = RRect.fromRectAndRadius(
-        Rect.fromLTWH(2 * scale, 2 * scale, 96 * scale, 96 * scale),
-        Radius.circular(22 * scale),
+        Rect.fromLTWH(4 * baseScale, 4 * baseScale, 504 * baseScale, 504 * baseScale),
+        Radius.circular(112 * baseScale),
       );
       final Paint bgPaint = Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF1E293B), Color(0xFF0F172A), Color(0xFF020617)],
-        ).createShader(Rect.fromLTWH(0, 0, w, h));
+        ..color = const Color(0xFF102A43)
+        ..style = PaintingStyle.fill;
       canvas.drawRRect(squircle, bgPaint);
 
       final Paint bgStroke = Paint()
-        ..color = const Color(0xFF334155).withValues(alpha: 0.6)
+        ..color = const Color(0xFF1E3A5F)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0 * scale;
+        ..strokeWidth = 8.0 * baseScale;
       canvas.drawRRect(squircle, bgStroke);
     }
 
-    final double fgScale = isGlyphOnly ? 0.95 : 0.78;
-    final double offsetX = (w - w * fgScale) / 2;
-    final double offsetY = (h - h * fgScale) / 2;
+    final double fgScale = isGlyphOnly ? 1.0 : 0.8203125;
+    final double offsetX = (w - w * fgScale) / 2.0;
+    final double offsetY = (h - h * fgScale) / 2.0;
 
     canvas.save();
     canvas.translate(offsetX, offsetY);
-    canvas.scale(fgScale * scale, fgScale * scale);
+    canvas.scale(fgScale * baseScale, fgScale * baseScale);
 
-    // 2. Dispatch Radar Signal Arcs at Apex
-    final Paint radarPaint1 = Paint()
-      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.65)
+    // 2. Connected Telemetry Signal Arc (#20C7D9)
+    final Paint arcPaint = Paint()
+      ..color = const Color(0xFF20C7D9)
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 2.0;
+      ..strokeWidth = 15.0;
     canvas.drawArc(
-      const Rect.fromLTWH(42, 8, 16, 16),
-      math.pi,
-      math.pi,
+      Rect.fromCircle(center: const Offset(256, 118), radius: 68),
+      -math.pi * 0.74,
+      math.pi * 0.48,
       false,
-      radarPaint1,
+      arcPaint,
     );
 
-    final Paint radarPaint2 = Paint()
-      ..color = const Color(0xFF38BDF8).withValues(alpha: 0.35)
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.6;
-    canvas.drawArc(
-      const Rect.fromLTWH(37, 3, 26, 26),
-      math.pi,
-      math.pi,
-      false,
-      radarPaint2,
+    // 3. Protective Architectural Shield (#102A43 + #1677FF or #20C7D9 rim)
+    final Path shieldPath = Path()
+      ..moveTo(256, 106)
+      ..cubicTo(322, 106, 382, 122, 414, 146)
+      ..cubicTo(418, 150, 420, 156, 420, 164)
+      ..lineTo(420, 248)
+      ..cubicTo(420, 354, 344, 426, 256, 462)
+      ..cubicTo(168, 426, 92, 354, 92, 248)
+      ..lineTo(92, 164)
+      ..cubicTo(92, 156, 94, 150, 98, 146)
+      ..cubicTo(130, 122, 190, 106, 256, 106)
+      ..close();
+
+    canvas.drawPath(
+      shieldPath,
+      Paint()
+        ..color = const Color(0xFF102A43)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      shieldPath,
+      Paint()
+        ..color = isGlyphOnly ? const Color(0xFF1677FF) : const Color(0xFF20C7D9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 18.0
+        ..strokeJoin = StrokeJoin.round,
     );
 
-    // 3. Protective Shield Silhouette
-    final Path shieldPath = Path();
-    shieldPath.moveTo(50, 18);
-    shieldPath.cubicTo(68, 18, 84, 23, 84, 39);
-    shieldPath.cubicTo(84, 65, 66, 82, 50, 90);
-    shieldPath.cubicTo(34, 82, 16, 65, 16, 39);
-    shieldPath.cubicTo(16, 23, 32, 18, 50, 18);
-    shieldPath.close();
+    // 4. Crown Beacon Housing Notch & Telemetry Node
+    canvas.drawCircle(
+      const Offset(256, 106),
+      24.0,
+      Paint()..color = const Color(0xFF102A43),
+    );
+    canvas.drawCircle(
+      const Offset(256, 106),
+      14.0,
+      Paint()..color = const Color(0xFF20C7D9),
+    );
 
-    final Paint shieldFill = Paint()
-      ..color = const Color(0xFF0F172A)
-      ..style = PaintingStyle.fill;
-    canvas.drawPath(shieldPath, shieldFill);
-
-    final Paint shieldRim = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFF38BDF8), Color(0xFF818CF8), Color(0xFFEF4444)],
-      ).createShader(const Rect.fromLTWH(16, 18, 68, 72))
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(shieldPath, shieldRim);
-
-    // 4. Medical Cross Arm Geometries
+    // 5. White Medical Cross (#FFFFFF) with Carved Negative Pulse Channel
+    canvas.saveLayer(const Rect.fromLTWH(130, 140, 252, 256), Paint());
     final Paint crossPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFFFF4D4D), Color(0xFFDC2626)],
-      ).createShader(const Rect.fromLTWH(24, 26, 52, 52))
-      ..style = PaintingStyle.fill;
-
-    // Vertical Beam
-    final RRect verticalArm = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(43.5, 27, 13, 50),
-      const Radius.circular(4.5),
-    );
-    canvas.drawRRect(verticalArm, crossPaint);
-
-    // Horizontal Beam
-    final RRect horizontalArm = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(25, 45.5, 50, 13),
-      const Radius.circular(4.5),
-    );
-    canvas.drawRRect(horizontalArm, crossPaint);
-
-    // 5. Vitallink Cardiac ECG Waveform
-    final Path ecgPath = Path();
-    ecgPath.moveTo(22, 52);
-    ecgPath.lineTo(37, 52);
-    ecgPath.lineTo(41, 44);
-    ecgPath.lineTo(45, 63);
-    ecgPath.lineTo(50, 33);
-    ecgPath.lineTo(55, 68);
-    ecgPath.lineTo(59, 48);
-    ecgPath.lineTo(63, 52);
-    ecgPath.lineTo(78, 52);
-
-    final Paint ecgPaint = Paint()
       ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(ecgPath, ecgPaint);
-
-    // 6. Apex Emergency Beacon Node
-    final Paint beaconPaint = Paint()
-      ..color = const Color(0xFF38BDF8)
       ..style = PaintingStyle.fill;
-    canvas.drawCircle(const Offset(50, 18), 2.8, beaconPaint);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(222, 162, 68, 212),
+        const Radius.circular(16),
+      ),
+      crossPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(150, 234, 212, 68),
+        const Radius.circular(16),
+      ),
+      crossPaint,
+    );
+
+    final Path cutPath = Path()
+      ..moveTo(146, 268)
+      ..lineTo(204, 268)
+      ..lineTo(228, 220)
+      ..lineTo(254, 318)
+      ..lineTo(280, 242)
+      ..lineTo(298, 268)
+      ..lineTo(366, 268);
+    canvas.drawPath(
+      cutPath,
+      Paint()
+        ..blendMode = BlendMode.clear
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 34.0
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+    canvas.restore();
+
+    // 6. Urgent Cardiac Pulse (#E53945) & Connected Telemetry Tail (#20C7D9)
+    final Path urgentPath = Path()
+      ..moveTo(152, 268)
+      ..lineTo(204, 268)
+      ..lineTo(228, 220)
+      ..lineTo(254, 318)
+      ..lineTo(280, 242)
+      ..lineTo(298, 268);
+    canvas.drawPath(
+      urgentPath,
+      Paint()
+        ..color = const Color(0xFFE53945)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 16.0
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    final Path connPath = Path()
+      ..moveTo(298, 268)
+      ..lineTo(360, 268);
+    canvas.drawPath(
+      connPath,
+      Paint()
+        ..color = const Color(0xFF20C7D9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 16.0
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(
+      const Offset(360, 268),
+      9.0,
+      Paint()..color = const Color(0xFF20C7D9),
+    );
 
     canvas.restore();
   }

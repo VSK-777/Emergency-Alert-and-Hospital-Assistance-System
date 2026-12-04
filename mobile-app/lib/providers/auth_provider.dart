@@ -1,4 +1,7 @@
+import 'dart:async';
+import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
@@ -47,20 +50,26 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   AuthNotifier({required this.apiClient, required this.localStore})
     : super(AuthState(isLoading: true)) {
+    bool inTest = false;
+    if (!kIsWeb) {
+      try {
+        inTest = Platform.environment.containsKey('FLUTTER_TEST');
+      } catch (_) {}
+    }
+    if (!inTest) {
+      unawaited(apiClient.warmUpBackend());
+    }
     checkInitialAuth();
   }
 
-  String _formatDioError(Object e, String fallback) {
-    if (e is DioException) {
-      final data = e.response?.data;
-      if (data is Map && data['message'] != null) {
-        return data['message'].toString();
-      }
-      if (e.message != null && e.message!.isNotEmpty) {
-        return e.message!;
-      }
+  void clearError() {
+    if (state.errorMessage != null) {
+      state = state.copyWith(errorMessage: null);
     }
-    return fallback;
+  }
+
+  String _formatDioError(Object e, String fallback) {
+    return ApiClient.formatError(e, fallback);
   }
 
   Future<void> checkInitialAuth() async {

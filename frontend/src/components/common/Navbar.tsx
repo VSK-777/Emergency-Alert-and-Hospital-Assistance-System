@@ -4,6 +4,7 @@ import { useEmergencyStore } from '../../store/emergencyStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import { useThemeStore } from '../../store/themeStore';
 import { Badge } from './Badge';
+import { BrandIcon } from './BrandIcon';
 import {
   Bell,
   Volume2,
@@ -74,8 +75,10 @@ export const Navbar: React.FC = () => {
   return (
     <>
       <header className="sticky top-0 z-[1100] flex h-16 w-full items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-4 sm:px-6 backdrop-blur-md transition-colors">
-        {/* Left: Breadcrumb / Page Title */}
+        {/* Left: Brand Emblem + Breadcrumb / Page Title */}
         <div className="flex items-center gap-3">
+          <BrandIcon size="sm" variant="glyph" className="sm:hidden" />
+          <BrandIcon size={28} variant="glyph" className="hidden sm:inline-block opacity-90" />
           <div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">

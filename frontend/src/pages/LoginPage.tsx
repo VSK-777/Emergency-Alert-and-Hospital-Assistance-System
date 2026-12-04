@@ -136,15 +136,20 @@ export const LoginPage: React.FC = () => {
 
       <div className="relative w-full max-w-md space-y-6 my-8">
         {/* Header Branding */}
-        <div className="text-center space-y-3">
+        <div className="text-center space-y-2.5">
           <div className="inline-flex items-center justify-center">
             <BrandIcon size={64} variant="container" withGlow />
           </div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Emergency Alert and Hospital Assistance System
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Vasireddy Venkatadri Institute of Technology (VVIT) · Dept. of CSE
+          <div>
+            <h1 className="text-xl font-extrabold tracking-tight text-[#102A43] dark:text-white leading-snug">
+              Emergency Alert
+            </h1>
+            <p className="text-sm font-semibold text-[#1677FF] dark:text-[#20C7D9]">
+              &amp; Hospital Assistance System
+            </p>
+          </div>
+          <p className="text-[11px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
+            Every Second Matters. Connected Healthcare. Faster Emergency Response.
           </p>
         </div>
 

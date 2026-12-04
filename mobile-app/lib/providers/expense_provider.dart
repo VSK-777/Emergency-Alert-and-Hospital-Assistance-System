@@ -1,4 +1,3 @@
-import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
@@ -63,9 +62,10 @@ class ExpenseNotifier extends StateNotifier<ExpenseState> {
         errorMessage: 'Unexpected server response loading expenses.',
       );
     } catch (e) {
-      final msg = e is DioException && e.message != null
-          ? e.message!
-          : 'Unable to load expenses. Active internet connection required.';
+      final msg = ApiClient.formatError(
+        e,
+        'Unable to load expenses. Active internet connection required.',
+      );
       state = state.copyWith(isLoading: false, errorMessage: msg);
     }
   }
@@ -98,9 +98,10 @@ class ExpenseNotifier extends StateNotifier<ExpenseState> {
       );
       return false;
     } catch (e) {
-      final msg = e is DioException && e.message != null
-          ? e.message!
-          : 'Failed to save medical expense online.';
+      final msg = ApiClient.formatError(
+        e,
+        'Failed to save medical expense online.',
+      );
       state = state.copyWith(errorMessage: msg);
       return false;
     }
@@ -109,6 +110,7 @@ class ExpenseNotifier extends StateNotifier<ExpenseState> {
 
 final expenseNotifierProvider =
     StateNotifierProvider<ExpenseNotifier, ExpenseState>((ref) {
+      ref.watch(authNotifierProvider.select((s) => s.isAuthenticated));
       final apiClient = ref.watch(apiClientProvider);
       return ExpenseNotifier(apiClient: apiClient);
     });

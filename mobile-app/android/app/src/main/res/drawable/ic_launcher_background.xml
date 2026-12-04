@@ -13,16 +13,10 @@
                 android:endX="54"
                 android:endY="108"
                 android:type="linear">
-                <item android:color="#1E293B" android:offset="0.0" />
-                <item android:color="#0F172A" android:offset="0.6" />
-                <item android:color="#020617" android:offset="1.0" />
+                <item android:color="#102A43" android:offset="0.0" />
+                <item android:color="#0D2338" android:offset="0.65" />
+                <item android:color="#091A2B" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
-    <!-- Subtle high-tech ambient radial arc -->
-    <path
-        android:pathData="M 34, 18 A 24,24 0 0,1 74, 18"
-        android:strokeColor="#2038BDF8"
-        android:strokeWidth="2.0"
-        android:strokeLineCap="round" />
 </vector>
