@@ -31,6 +31,7 @@ import { LiveEmergencyMap, OSM_TEST_LOCATION } from '../components/map/LiveEmerg
 import { VVIT_NEARBY_HOSPITALS } from '../config/vvitLocation';
 import { StatusBadge } from '../components/common/Badge';
 import {
+  buttonClasses,
   ConfirmationDialog,
   EmergencyAlertBanner,
   EmptyState,
@@ -275,10 +276,12 @@ export const CitizenDashboardPage: React.FC = () => {
           }
           actions={
             <>
-              <Link to="/emergencies">
-                <PrimaryButton size="sm" variant="primary" leftIcon={<Radio className="h-3.5 w-3.5" />}>
-                  Track Live Status
-                </PrimaryButton>
+              <Link
+                to="/emergencies"
+                className={buttonClasses({ variant: 'primary', size: 'sm' })}
+              >
+                <Radio className="h-3.5 w-3.5" />
+                <span>Track Live Status</span>
               </Link>
               <SecondaryButton
                 size="sm"
@@ -503,10 +506,11 @@ export const CitizenDashboardPage: React.FC = () => {
         user={user}
         contacts={contacts}
         headerAction={
-          <Link to="/patients">
-            <SecondaryButton size="sm" tone="blue">
-              Manage Medical ID & Contacts
-            </SecondaryButton>
+          <Link
+            to="/patients"
+            className={buttonClasses({ variant: 'secondary', tone: 'blue', size: 'sm' })}
+          >
+            Manage Medical ID & Contacts
           </Link>
         }
         footerAction={

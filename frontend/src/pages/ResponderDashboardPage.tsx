@@ -16,6 +16,7 @@ import type { EmergencyIncident, Responder } from '../types';
 import { StatusBadge } from '../components/common/Badge';
 import { VVIT_CAMPUS } from '../config/vvitLocation';
 import {
+  buttonClasses,
   EmergencyAlertBanner,
   EmptyState,
   LoadingState,
@@ -247,14 +248,10 @@ export const ResponderDashboardPage: React.FC = () => {
                 }`}
                 target="_blank"
                 rel="noreferrer"
+                className={buttonClasses({ variant: 'success', size: 'sm' })}
               >
-                <PrimaryButton
-                  size="sm"
-                  variant="success"
-                  leftIcon={<Navigation className="h-3.5 w-3.5" />}
-                >
-                  Navigate to Patient
-                </PrimaryButton>
+                <Navigation className="h-3.5 w-3.5" />
+                <span>Navigate to Patient</span>
               </a>
               <SecondaryButton
                 size="sm"

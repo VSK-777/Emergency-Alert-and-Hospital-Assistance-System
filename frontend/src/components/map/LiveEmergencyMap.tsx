@@ -436,130 +436,134 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
   };
 
   return (
-    <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 transition-colors w-full">
-      {/* Map Control and Action Bar */}
-      <div className="absolute top-3 right-3 z-[1000] flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-1.5 backdrop-blur-md text-xs shadow-md max-w-[calc(100%-24px)]">
-        {/* Online / Offline Tile Status Indicator */}
-        <span
-          className={`flex items-center gap-1 rounded-lg px-2 py-1 font-semibold border ${
-            isOnline
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-              : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-          }`}
-          title={
-            isOnline
-              ? `Connected (${cachedTileCount} tiles cached offline)`
-              : `Offline Mode active — serving ${cachedTileCount} IndexedDB tiles & fallback vector grid`
-          }
-        >
-          {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-          <span className="hidden md:inline">{isOnline ? 'Online' : 'Offline Map'}</span>
-          {cachedTileCount > 0 && (
-            <span className="text-[10px] opacity-80 flex items-center gap-0.5 ml-0.5">
-              <HardDrive className="h-2.5 w-2.5" />
-              {cachedTileCount}
-            </span>
-          )}
-        </span>
+    <div className="relative isolate rounded-xl overflow-hidden border border-[var(--border-color)] bg-[var(--bg-surface)] w-full">
+      {/* Integrated Map Control Toolbar (avoids zoom control collisions on mobile) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Online / Offline Tile Status Indicator */}
+          <span
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border ${
+              isOnline
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+            }`}
+            title={
+              isOnline
+                ? `Connected (${cachedTileCount} tiles cached offline)`
+                : `Offline Mode active — serving ${cachedTileCount} IndexedDB tiles & fallback vector grid`
+            }
+          >
+            {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+            <span>{isOnline ? 'Online' : 'Offline Map'}</span>
+            {cachedTileCount > 0 && (
+              <span className="text-[10px] opacity-80 flex items-center gap-0.5 ml-0.5 tabular-nums">
+                <HardDrive className="h-2.5 w-2.5" />
+                {cachedTileCount}
+              </span>
+            )}
+          </span>
 
-        {/* Download Visible Map Area for Offline Use */}
-        <button
-          type="button"
-          onClick={handleCacheOfflineMap}
-          disabled={isCachingTiles || !isOnline}
-          className="flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 disabled:opacity-50 transition-all"
-          title="Download and store visible VVIT / regional map tiles into browser IndexedDB for offline use"
-        >
-          <Download className={`h-3 w-3 ${isCachingTiles ? 'animate-bounce' : ''}`} />
-          {isCachingTiles && cacheProgress
-            ? `Caching ${cacheProgress.done}/${cacheProgress.total}`
-            : 'Cache Offline'}
-        </button>
-
-        {cachedTileCount > 0 && !isCachingTiles && (
+          {/* Download Visible Map Area for Offline Use */}
           <button
             type="button"
-            onClick={handleClearOfflineCache}
-            className="flex items-center gap-1 rounded-lg px-2 py-1 font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400 transition-all"
-            title="Clear stored offline map tiles from IndexedDB"
+            onClick={handleCacheOfflineMap}
+            disabled={isCachingTiles || !isOnline}
+            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold bg-[var(--bg-surface)] text-[#2563EB] dark:text-[#38BDF8] border border-[var(--border-color)] hover:border-[#2563EB] disabled:opacity-50 transition-colors"
+            title="Download and store visible VVIT / regional map tiles into browser IndexedDB for offline use"
           >
-            <Trash2 className="h-3 w-3" />
+            <Download className={`h-3 w-3 ${isCachingTiles ? 'animate-bounce' : ''}`} />
+            <span>
+              {isCachingTiles && cacheProgress
+                ? `Caching ${cacheProgress.done}/${cacheProgress.total}`
+                : 'Cache Offline'}
+            </span>
           </button>
-        )}
 
-        {/* Locate Me GPS Button */}
-        <button
-          type="button"
-          onClick={handleLocateMe}
-          disabled={isLocating}
-          className="flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 transition-all"
-          title="Center on my current GPS location"
-        >
-          <Crosshair className={`h-3 w-3 ${isLocating ? 'animate-spin' : ''}`} />
-          {isLocating ? 'Locating...' : 'Locate Me'}
-        </button>
+          {cachedTileCount > 0 && !isCachingTiles && (
+            <button
+              type="button"
+              onClick={handleClearOfflineCache}
+              className="inline-flex items-center justify-center rounded-md p-1.5 font-semibold border border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[#DC2626] hover:border-rose-300 dark:hover:border-rose-800 transition-colors"
+              title="Clear stored offline map tiles from IndexedDB"
+              aria-label="Clear cached offline map tiles"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
 
-        {showFilters && (
-          <>
-            <span className="px-1 text-slate-400 font-semibold hidden sm:flex items-center gap-1">
+          {/* Locate Me GPS Button */}
+          <button
+            type="button"
+            onClick={handleLocateMe}
+            disabled={isLocating}
+            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-color)] hover:border-[var(--border-strong)] transition-colors"
+            title="Center on my current GPS location"
+          >
+            <Crosshair className={`h-3 w-3 text-[#16B8C8] ${isLocating ? 'animate-spin' : ''}`} />
+            <span>{isLocating ? 'Locating...' : 'Locate Me'}</span>
+          </button>
+        </div>
+
+        {showFilters && (hospitals.length > 0 || ambulances.length > 0 || responders.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[var(--text-secondary)] hidden sm:inline-flex items-center gap-1 mr-0.5">
               <Layers className="h-3 w-3" />
             </span>
             {hospitals.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowHospitals(!showHospitals)}
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 font-semibold transition-all ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border transition-colors ${
                   showHospitals
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                    : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                 }`}
               >
                 <Building2 className="h-3 w-3" />
-                Hospitals ({hospitals.length})
+                <span>Hospitals ({hospitals.length})</span>
               </button>
             )}
             {ambulances.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowAmbulances(!showAmbulances)}
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 font-semibold transition-all ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border transition-colors ${
                   showAmbulances
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    ? 'border-[#F59E0B] bg-[#F59E0B] text-white'
+                    : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                 }`}
               >
                 <AmbulanceIcon className="h-3 w-3" />
-                Ambulances ({ambulances.length})
+                <span>Ambulances ({ambulances.length})</span>
               </button>
             )}
             {responders.length > 0 && (
               <button
                 type="button"
                 onClick={() => setShowResponders(!showResponders)}
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 font-semibold transition-all ${
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border transition-colors ${
                   showResponders
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                    ? 'border-[#10B981] bg-[#10B981] text-white'
+                    : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                 }`}
               >
                 <UserCheck className="h-3 w-3" />
-                Responders ({responders.length})
+                <span>Responders ({responders.length})</span>
               </button>
             )}
-          </>
+          </div>
         )}
       </div>
 
-      {/* Offline Cache Notification / Offline Mode Banner */}
-      {(cacheStatusMessage || !isOnline) && (
-        <div className="absolute bottom-3 left-3 z-[1000] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 shadow-sm backdrop-blur-md">
-          {cacheStatusMessage ||
-            `Offline Map Active (${cachedTileCount} cached tiles + vector grid around VVIT Nambur)`}
-        </div>
-      )}
-
       {/* Interactive Map Container */}
-      <div style={{ height }} className="w-full">
+      <div style={{ height }} className="relative w-full">
+        {/* Offline Cache Notification / Offline Mode Banner */}
+        {(cacheStatusMessage || !isOnline) && (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-[800] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] shadow-sm">
+            {cacheStatusMessage ||
+              `Offline Map Active (${cachedTileCount} cached tiles + vector grid around VVIT Nambur)`}
+          </div>
+        )}
         <MapContainer
           center={
             mapCenter && !isNaN(mapCenter[0]) && !isNaN(mapCenter[1])
