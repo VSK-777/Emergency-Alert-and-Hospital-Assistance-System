@@ -121,8 +121,16 @@ build/
 .DS_Store
 Thumbs.db
 *.pdf
+*.doc
 *.docx
+*.ppt
+*.pptx
+*.xls
+*.xlsx
 ~$*
+
+# Local launcher scripts
+*.ps1
 
 # Firmware build artifacts
 esp32-firmware/build/
@@ -135,9 +143,10 @@ AGENTS.md
 
 .neon
 
-# Survey Assets and Presentations
+# Survey Assets, CSP Documentation, Hardware Photos & Presentations
+CSP Documentation/
 CSP Survey Photos/
-*.pptx
+Hardware Prototype/
 matrix.png
 
 # Scratch directory

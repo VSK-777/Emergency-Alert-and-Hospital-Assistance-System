@@ -143,19 +143,7 @@ Emergency-Alert-and-Hospital-Assistance-System/
 - **Node.js:** Node 20+ and npm 10+
 - **Flutter SDK:** Version 3.20+ (for mobile app)
 
-### 1. Quick Start (Backend + Frontend Together on Windows)
-Run the automated local launcher from the repository root (defaults to local MySQL on `localhost:3306`, reading `DB_PASSWORD` and `GEMINI_API_KEY` from your environment variables):
-
-```powershell
-.\start-local.ps1
-```
-
-To run with the in-memory H2 `dev` profile instead of MySQL:
-```powershell
-.\start-local.ps1 -Profile dev
-```
-
-### 2. Backend Setup & Startup (Manual)
+### 1. Backend Setup & Startup
 You can launch the backend either from the repository root or from the `backend/` directory:
 
 ```bash
@@ -168,7 +156,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=mysql
 ```
 The backend starts on `http://localhost:8080`. Access Swagger UI at `http://localhost:8080/swagger-ui.html`.
 
-### 3. Frontend Setup & Startup (Manual)
+### 2. Frontend Setup & Startup
 Navigate to the `frontend/` directory:
 
 ```bash
@@ -185,7 +173,7 @@ npm run build
 ```
 The frontend dev server runs at `http://localhost:5173` with hot module replacement (HMR).
 
-### 4. Mobile Client Setup
+### 3. Mobile Client Setup
 Navigate to `mobile-app/Emergency_Mobile_Flutter/`:
 
 ```bash
