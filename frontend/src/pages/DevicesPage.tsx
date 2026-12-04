@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { deviceApi } from '../api/devices';
+import { emergencyApi } from '../api/emergencies';
 import { useAuthStore } from '../store/authStore';
 import type { HardwareDevice, DetectionEvent, HardwareTelemetry } from '../types';
 import { Modal } from '../components/common/Modal';
@@ -125,25 +126,41 @@ export const DevicesPage: React.FC = () => {
   useEffect(() => {
     loadData();
 
-    // Subscribe to SSE stream for real-time ESP32 hardware telemetry updates
-    const baseUrl = import.meta.env.VITE_API_URL || 'https://emergency-alert-and-hospital-assistance.onrender.com';
-    const sseUrl = `${baseUrl}/api/v1/emergencies/stream?token=${encodeURIComponent(token || '')}`;
-    const eventSource = new EventSource(sseUrl);
+    if (!token) return;
 
-    eventSource.addEventListener('HARDWARE_TELEMETRY', (e: MessageEvent) => {
-      try {
-        const data: HardwareTelemetry = JSON.parse(e.data);
-        setLatestTelemetry(data);
-        setTelemetryHistory((prev) => [...prev.slice(-24), data]);
-      } catch (err) {
-        console.error('Failed to parse incoming hardware telemetry SSE:', err);
-      }
-    });
+    let cancelled = false;
+    let activeSource: EventSource | null = null;
+
+    // Subscribe to SSE stream for real-time ESP32 hardware telemetry updates
+    emergencyApi
+      .createSseSource()
+      .then((eventSource) => {
+        if (cancelled) {
+          eventSource.close();
+          return;
+        }
+        activeSource = eventSource;
+        eventSource.addEventListener('HARDWARE_TELEMETRY', (e: MessageEvent) => {
+          try {
+            const data: HardwareTelemetry = JSON.parse(e.data);
+            setLatestTelemetry(data);
+            setTelemetryHistory((prev) => [...prev.slice(-24), data]);
+          } catch (err) {
+            console.error('Failed to parse incoming hardware telemetry SSE:', err);
+          }
+        });
+      })
+      .catch((err) => {
+        console.error('Failed to subscribe to hardware telemetry SSE:', err);
+      });
 
     const interval = setInterval(loadData, 5000);
 
     return () => {
-      eventSource.close();
+      cancelled = true;
+      if (activeSource) {
+        activeSource.close();
+      }
       clearInterval(interval);
     };
   }, [isCitizen, user, token]);
