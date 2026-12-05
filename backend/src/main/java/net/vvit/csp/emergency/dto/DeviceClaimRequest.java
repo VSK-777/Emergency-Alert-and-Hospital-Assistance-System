@@ -1,5 +1,6 @@
 package net.vvit.csp.emergency.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import net.vvit.csp.emergency.model.DeviceType;
@@ -7,9 +8,11 @@ import net.vvit.csp.emergency.model.DeviceType;
 public class DeviceClaimRequest {
 
     @NotBlank(message = "Challenge code is required")
+    @JsonAlias({"challengeToken"})
     private String challengeCode;
 
     @NotBlank(message = "Claim secret is required")
+    @JsonAlias({"secretCode"})
     private String claimSecret;
 
     @NotBlank(message = "Device identifier is required")

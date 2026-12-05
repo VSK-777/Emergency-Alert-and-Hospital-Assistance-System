@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:emergency_assistance_app/models/incident_model.dart';
 import 'package:emergency_assistance_app/models/user_model.dart';
 import 'package:emergency_assistance_app/providers/auth_provider.dart';
 import 'package:emergency_assistance_app/providers/hardware_triage_provider.dart';
+import 'package:emergency_assistance_app/services/ble_service.dart';
 import 'package:emergency_assistance_app/views/auth/login_screen.dart';
 import 'package:emergency_assistance_app/views/shell/mobile_shell_screen.dart';
 import 'package:emergency_assistance_app/widgets/saas_ui.dart';
@@ -210,6 +212,72 @@ void main() {
       expect(find.text('Email address is required.'), findsOneWidget);
       expect(find.text('Password is required.'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('ESP32 BLE Binary Protocol & XOR Checksum Validation', () {
+    test('decodes valid 20-byte TelemetryPacket and rejects corrupt XOR checksum', () {
+      final ble = BleTriageService();
+      final bytes = Uint8List(20);
+      final bd = ByteData.view(bytes.buffer);
+      bd.setUint8(0, 0xAA);
+      bd.setUint8(1, 0x01);
+      bd.setUint8(2, 0); // NORMAL_MONITORING
+      bd.setUint8(3, 0); // REAL
+      bd.setUint8(4, 0x0F); // HR | SpO2 | Accel | Finger
+      bd.setUint8(5, 78); // 78 BPM
+      bd.setUint8(6, 97); // 97%
+      bd.setUint8(7, 90); // quality
+      bd.setInt16(8, 10, Endian.little);
+      bd.setInt16(10, -20, Endian.little);
+      bd.setInt16(12, 981, Endian.little);
+      bd.setUint16(14, 100, Endian.little); // 1.00g
+      bd.setUint16(16, 0, Endian.little);
+      bd.setUint8(18, 42);
+      bd.setUint8(19, BleTriageService.computeXorChecksum(bytes, 19));
+
+      final decoded = ble.decodeTelemetryPacket(bytes);
+      expect(decoded, isNotNull);
+      expect(decoded!.isHrValid, isTrue);
+      expect(decoded.isSpo2Valid, isTrue);
+      expect(decoded.isMpuAvailable, isTrue);
+      expect(decoded.isFingerDetected, isTrue);
+      expect(decoded.heartRate, 78);
+      expect(decoded.spo2, 97);
+      expect(decoded.accelMagnitude, closeTo(1.00, 0.01));
+
+      // Corrupt XOR byte -> must drop cleanly
+      bytes[19] ^= 0xFF;
+      expect(ble.decodeTelemetryPacket(bytes), isNull);
+    });
+
+    test('decodes valid 19-byte EmergencyPacket and rejects corrupt XOR checksum', () {
+      final ble = BleTriageService();
+      final bytes = Uint8List(19);
+      final bd = ByteData.view(bytes.buffer);
+      bd.setUint8(0, 0xEE);
+      bd.setUint8(1, 0x02);
+      bd.setUint32(2, 1007, Endian.little);
+      bd.setUint8(6, 5); // EMERGENCY_ALERT
+      bd.setUint8(7, 0); // REAL
+      bd.setUint16(8, 420, Endian.little); // 4.20g
+      bd.setUint16(10, 150, Endian.little); // 15.0s
+      bd.setUint8(12, 82);
+      bd.setUint8(13, 96);
+      bd.setUint32(14, 345, Endian.little);
+      bd.setUint8(18, BleTriageService.computeXorChecksum(bytes, 18));
+
+      final event = ble.decodeEmergencyPacket(bytes);
+      expect(event, isNotNull);
+      expect(event!.eventId, 1007);
+      expect(event.eventState, 5);
+      expect(event.eventStateName, 'EMERGENCY_ALERT');
+      expect(event.peakAccelG, closeTo(4.20, 0.01));
+      expect(event.stillnessSec, closeTo(15.0, 0.1));
+
+      // Corrupt byte -> must drop cleanly
+      bytes[5] ^= 0x01;
+      expect(ble.decodeEmergencyPacket(bytes), isNull);
     });
   });
 }

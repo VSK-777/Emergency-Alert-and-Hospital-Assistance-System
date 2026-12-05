@@ -83,6 +83,8 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
   Timer? _countdownTimer;
   Timer? _pollTimer;
   String? _pendingIdempotencyKey;
+  String? _pendingDeviceIdentifier;
+  Map<String, dynamic>? _pendingDetectionEvent;
 
   static const _channel = MethodChannel('net.vvit.csp.emergency/notifications');
 
@@ -244,16 +246,24 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
     required String reason,
     int seconds = 5,
     bool immediate = false,
+    String? idempotencyKey,
+    String? deviceIdentifier,
+    Map<String, dynamic>? detectionEvent,
   }) {
     if (state.isSubmitting) return;
     _countdownTimer?.cancel();
-    _pendingIdempotencyKey = const Uuid().v4();
+    _pendingIdempotencyKey = idempotencyKey ?? const Uuid().v4();
+    _pendingDeviceIdentifier = deviceIdentifier;
+    _pendingDetectionEvent = detectionEvent;
 
     if (immediate || seconds <= 0) {
       confirmAndDispatchEmergency(
         source: source,
         category: category,
         reason: reason,
+        idempotencyKey: _pendingIdempotencyKey,
+        deviceIdentifier: _pendingDeviceIdentifier,
+        detectionEvent: _pendingDetectionEvent,
       );
       return;
     }
@@ -288,6 +298,9 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
     String? source,
     String? category,
     String? reason,
+    String? idempotencyKey,
+    String? deviceIdentifier,
+    Map<String, dynamic>? detectionEvent,
   }) async {
     if (state.isSubmitting) return false;
     _countdownTimer?.cancel();
@@ -297,7 +310,9 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
         category ?? state.pendingCategory ?? 'MEDICAL_EMERGENCY';
     final effectiveReason =
         reason ?? state.pendingReason ?? 'Manual Mobile SOS Emergency';
-    final idemKey = _pendingIdempotencyKey ?? const Uuid().v4();
+    final idemKey = idempotencyKey ?? _pendingIdempotencyKey ?? const Uuid().v4();
+    final effDeviceId = deviceIdentifier ?? _pendingDeviceIdentifier;
+    final effDetectionEvent = detectionEvent ?? _pendingDetectionEvent;
 
     state = state.copyWith(
       isCountingDown: false,
@@ -320,8 +335,14 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
           'longitude': lng,
           'accuracyMeters': acc,
           'detectionReason': effectiveReason,
-          'detectionScore': effectiveSource.contains('AUTO') ? 0.95 : 1.0,
+          'detectionScore': effectiveSource.contains('AUTO') ||
+                  effectiveSource.contains('ESP32')
+              ? 0.96
+              : 1.0,
           'idempotencyKey': idemKey,
+          if (effDeviceId != null && effDeviceId.isNotEmpty)
+            'deviceIdentifier': effDeviceId,
+          if (effDetectionEvent != null) 'detectionEvent': effDetectionEvent,
         },
       );
 
@@ -331,6 +352,8 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
           Map<String, dynamic>.from(resp.data),
         );
         _pendingIdempotencyKey = null;
+        _pendingDeviceIdentifier = null;
+        _pendingDetectionEvent = null;
 
         state = state.copyWith(
           isSubmitting: false,

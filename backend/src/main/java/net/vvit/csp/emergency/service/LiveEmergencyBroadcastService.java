@@ -108,14 +108,24 @@ public class LiveEmergencyBroadcastService {
     }
 
     /**
-     * Broadcasts live ESP32 hardware telemetry to authorized connected clients.
+     * Broadcasts live ESP32 hardware telemetry to authorized connected clients,
+     * preserving citizen ownership isolation.
      */
     public void broadcastTelemetry(net.vvit.csp.emergency.dto.HardwareTelemetryDto telemetry) {
+        broadcastTelemetry(telemetry, null);
+    }
+
+    public void broadcastTelemetry(net.vvit.csp.emergency.dto.HardwareTelemetryDto telemetry, Long ownerUserId) {
         if (subscribers.isEmpty()) {
             return;
         }
 
         for (ClientSubscriber sub : subscribers) {
+            if (sub.userRole() == UserRole.CITIZEN) {
+                if (ownerUserId == null || !ownerUserId.equals(sub.userId())) {
+                    continue;
+                }
+            }
             try {
                 sub.emitter().send(SseEmitter.event()
                         .name("HARDWARE_TELEMETRY")

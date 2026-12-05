@@ -2,15 +2,24 @@ import api from './client';
 import type { HardwareDevice, DetectionEvent, HardwareTelemetry } from '../types';
 
 export interface DevicePairingChallenge {
-  challengeToken: string;
-  deviceIdentifier: string;
+  challengeCode: string;
+  claimSecret: string;
+  deviceType: string;
+  expiresInSeconds: number;
+  qrPayload: string;
   expiresAt: string;
 }
 
 export interface DeviceClaimResponse {
-  message: string;
+  id: number;
   deviceIdentifier: string;
-  token: string;
+  deviceType: string;
+  rawDeviceToken: string;
+  pairingStatus: string;
+  userId: number;
+  userEmail: string;
+  message: string;
+  pairedAt: string;
 }
 
 export const deviceApi = {
@@ -19,22 +28,28 @@ export const deviceApi = {
     return response.data;
   },
 
-  requestPairingChallenge: async (deviceIdentifier: string): Promise<DevicePairingChallenge> => {
-    const response = await api.post<DevicePairingChallenge>('/devices/pairing-challenge', {
-      deviceIdentifier,
-    });
+  requestPairingChallenge: async (
+    deviceType = 'ESP32_TRIAGE'
+  ): Promise<DevicePairingChallenge> => {
+    const response = await api.post<DevicePairingChallenge>(
+      '/devices/pairing-challenge',
+      {},
+      { params: { deviceType } }
+    );
     return response.data;
   },
 
   claimDevice: async (
     deviceIdentifier: string,
-    challengeToken: string,
-    secretCode: string
+    challengeCode: string,
+    claimSecret: string,
+    deviceType = 'ESP32_TRIAGE'
   ): Promise<DeviceClaimResponse> => {
     const response = await api.post<DeviceClaimResponse>('/devices/claim', {
       deviceIdentifier,
-      challengeToken,
-      secretCode,
+      challengeCode,
+      claimSecret,
+      deviceType,
     });
     return response.data;
   },
@@ -46,7 +61,7 @@ export const deviceApi = {
 
   getLatestTelemetry: async (deviceIdentifier: string): Promise<HardwareTelemetry | null> => {
     const response = await api.get<HardwareTelemetry>(`/devices/${deviceIdentifier}/telemetry/latest`);
-    return response.data;
+    return response.status === 204 ? null : response.data;
   },
 
   getTelemetryHistory: async (deviceIdentifier: string, limit = 50): Promise<HardwareTelemetry[]> => {
@@ -62,10 +77,16 @@ export const deviceApi = {
     return response.data;
   },
 
-  pingDevice: async (id: number): Promise<{ status: string; message: string; timestamp: string }> => {
-    const response = await api.post<{ status: string; message: string; timestamp: string }>(
-      `/devices/${id}/ping`
-    );
+  pingDevice: async (
+    id: number
+  ): Promise<{
+    status: string;
+    bridgeConnected: boolean;
+    message: string;
+    lastTelemetryAt?: string;
+    timestamp: string;
+  }> => {
+    const response = await api.post(`/devices/${id}/ping`);
     return response.data;
   },
 };

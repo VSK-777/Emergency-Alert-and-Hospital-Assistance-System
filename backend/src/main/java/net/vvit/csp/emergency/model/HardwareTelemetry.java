@@ -35,6 +35,42 @@ public class HardwareTelemetry {
     @Column(name = "accel_magnitude")
     private Double accelMagnitude;
 
+    @Column(name = "gyro_x")
+    private Double gyroX;
+
+    @Column(name = "gyro_y")
+    private Double gyroY;
+
+    @Column(name = "gyro_z")
+    private Double gyroZ;
+
+    @Column(name = "gyro_magnitude")
+    private Double gyroMagnitude;
+
+    @Column(name = "sensor_flags")
+    private Integer sensorFlags;
+
+    @Column(name = "mpu6050_available")
+    private Boolean mpu6050Available;
+
+    @Column(name = "max30102_available")
+    private Boolean max30102Available;
+
+    @Column(name = "finger_detected")
+    private Boolean fingerDetected;
+
+    @Column(name = "buzzer_active")
+    private Boolean buzzerActive = false;
+
+    @Column(name = "bridge_connected")
+    private Boolean bridgeConnected = true;
+
+    @Column(name = "transport_source", length = 30)
+    private String transportSource = "BLE_BRIDGE";
+
+    @Column(name = "sensor_timestamp_ms")
+    private Long sensorTimestampMs;
+
     @Column(name = "device_state", nullable = false, length = 50)
     private String deviceState;
 
@@ -92,6 +128,42 @@ public class HardwareTelemetry {
 
     public Double getAccelMagnitude() { return accelMagnitude; }
     public void setAccelMagnitude(Double accelMagnitude) { this.accelMagnitude = accelMagnitude; }
+
+    public Double getGyroX() { return gyroX; }
+    public void setGyroX(Double gyroX) { this.gyroX = gyroX; }
+
+    public Double getGyroY() { return gyroY; }
+    public void setGyroY(Double gyroY) { this.gyroY = gyroY; }
+
+    public Double getGyroZ() { return gyroZ; }
+    public void setGyroZ(Double gyroZ) { this.gyroZ = gyroZ; }
+
+    public Double getGyroMagnitude() { return gyroMagnitude; }
+    public void setGyroMagnitude(Double gyroMagnitude) { this.gyroMagnitude = gyroMagnitude; }
+
+    public Integer getSensorFlags() { return sensorFlags; }
+    public void setSensorFlags(Integer sensorFlags) { this.sensorFlags = sensorFlags; }
+
+    public Boolean getMpu6050Available() { return mpu6050Available; }
+    public void setMpu6050Available(Boolean mpu6050Available) { this.mpu6050Available = mpu6050Available; }
+
+    public Boolean getMax30102Available() { return max30102Available; }
+    public void setMax30102Available(Boolean max30102Available) { this.max30102Available = max30102Available; }
+
+    public Boolean getFingerDetected() { return fingerDetected; }
+    public void setFingerDetected(Boolean fingerDetected) { this.fingerDetected = fingerDetected; }
+
+    public Boolean getBuzzerActive() { return buzzerActive; }
+    public void setBuzzerActive(Boolean buzzerActive) { this.buzzerActive = buzzerActive; }
+
+    public Boolean getBridgeConnected() { return bridgeConnected; }
+    public void setBridgeConnected(Boolean bridgeConnected) { this.bridgeConnected = bridgeConnected; }
+
+    public String getTransportSource() { return transportSource; }
+    public void setTransportSource(String transportSource) { this.transportSource = transportSource; }
+
+    public Long getSensorTimestampMs() { return sensorTimestampMs; }
+    public void setSensorTimestampMs(Long sensorTimestampMs) { this.sensorTimestampMs = sensorTimestampMs; }
 
     public String getDeviceState() { return deviceState; }
     public void setDeviceState(String deviceState) { this.deviceState = deviceState; }

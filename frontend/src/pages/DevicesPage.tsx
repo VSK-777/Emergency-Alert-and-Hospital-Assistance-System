@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  BellRing,
+  Bluetooth,
+  BluetoothOff,
   CheckCircle2,
   Clock,
   Cpu,
@@ -34,18 +37,22 @@ import {
 } from '../components/ui';
 import { cn } from '../utils/cn';
 
+const TELEMETRY_STALE_WINDOW_MS = 20000;
+
 export const DevicesPage: React.FC = () => {
   const { user, token } = useAuthStore();
   const [devices, setDevices] = useState<HardwareDevice[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [events, setEvents] = useState<DetectionEvent[]>([]);
   const [latestTelemetry, setLatestTelemetry] = useState<HardwareTelemetry | null>(null);
   const [telemetryHistory, setTelemetryHistory] = useState<HardwareTelemetry[]>([]);
   const [selectedRawJson, setSelectedRawJson] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [showPairModal, setShowPairModal] = useState(false);
   const [pairingDevId, setPairingDevId] = useState('CSP-Triage-V1');
   const [pairingChallenge, setPairingChallenge] = useState<string | null>(null);
-  const [pairingSecret, setPairingSecret] = useState('123456');
+  const [pairingSecret, setPairingSecret] = useState('');
   const [pairingStep, setPairingStep] = useState<'ID' | 'CLAIM' | 'SUCCESS'>('ID');
   const [provisionedToken, setProvisionedToken] = useState<string | null>(null);
   const [pairingError, setPairingError] = useState<string | null>(null);
@@ -57,45 +64,83 @@ export const DevicesPage: React.FC = () => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const isCitizen = user?.role === 'CITIZEN';
 
-  const isTelemetryLive = React.useMemo(() => {
-    if (!latestTelemetry?.createdAt) return false;
-    return nowMs - new Date(latestTelemetry.createdAt).getTime() < 20000;
-  }, [latestTelemetry, nowMs]);
+  const selectedDevice = useMemo(() => {
+    if (devices.length === 0) return null;
+    if (selectedDeviceId) {
+      return devices.find((d) => d.deviceIdentifier === selectedDeviceId) || devices[0];
+    }
+    return devices.find((d) => d.deviceIdentifier === 'CSP-Triage-V1') || devices[0];
+  }, [devices, selectedDeviceId]);
+
+  const effectiveTelemetryAt =
+    latestTelemetry?.createdAt || selectedDevice?.lastTelemetryAt || null;
+
+  const isTelemetryFresh = useMemo(() => {
+    if (!effectiveTelemetryAt) return false;
+    return nowMs - new Date(effectiveTelemetryAt).getTime() < TELEMETRY_STALE_WINDOW_MS;
+  }, [effectiveTelemetryAt, nowMs]);
+
+  const bridgeConnected = useMemo(() => {
+    if (latestTelemetry?.bridgeConnected !== undefined && latestTelemetry?.bridgeConnected !== null) {
+      return latestTelemetry.bridgeConnected;
+    }
+    if (selectedDevice?.bridgeConnected !== undefined && selectedDevice?.bridgeConnected !== null) {
+      return selectedDevice.bridgeConnected;
+    }
+    return false;
+  }, [latestTelemetry, selectedDevice]);
+
+  const isHardwareLive = Boolean(selectedDevice && bridgeConnected && isTelemetryFresh);
+  const isTelemetryStale = Boolean(
+    selectedDevice && effectiveTelemetryAt && !isTelemetryFresh && bridgeConnected
+  );
 
   const loadData = useCallback(() => {
     setNowMs(Date.now());
+    setLoadError(null);
     deviceApi
       .getDevices()
       .then((all) => {
-        if (isCitizen) {
-          setDevices(all.filter((d) => d.userId === user?.id || d.userEmail === user?.email));
-        } else {
-          setDevices(all);
-        }
+        const scoped = isCitizen
+          ? all.filter((d) => d.userId === user?.id || d.userEmail === user?.email)
+          : all;
+        setDevices(scoped);
 
-        const targetDev = all.find((d) => d.deviceIdentifier === 'CSP-Triage-V1') || all[0];
-        if (targetDev) {
+        const activeId =
+          selectedDeviceId && scoped.some((d) => d.deviceIdentifier === selectedDeviceId)
+            ? selectedDeviceId
+            : (scoped.find((d) => d.deviceIdentifier === 'CSP-Triage-V1') || scoped[0])
+                ?.deviceIdentifier || null;
+
+        if (activeId) {
+          setSelectedDeviceId(activeId);
           deviceApi
-            .getLatestTelemetry(targetDev.deviceIdentifier)
-            .then((t) => {
-              if (t) setLatestTelemetry(t);
-            })
+            .getLatestTelemetry(activeId)
+            .then((t) => setLatestTelemetry(t))
             .catch(() => {});
 
           deviceApi
-            .getTelemetryHistory(targetDev.deviceIdentifier, 25)
+            .getTelemetryHistory(activeId, 25)
             .then((h) => {
               if (h && h.length > 0) setTelemetryHistory([...h].reverse());
+              else setTelemetryHistory([]);
             })
             .catch(() => {});
+        } else {
+          setLatestTelemetry(null);
+          setTelemetryHistory([]);
         }
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.error(err);
+        setLoadError('Unable to sync device telemetry from Spring Boot backend.');
+      });
 
-    if (!isCitizen) {
-      deviceApi.getDetectionEvents().then(setEvents).catch(console.error);
-    }
-  }, [isCitizen, user]);
+    deviceApi
+      .getDetectionEvents()
+      .then(setEvents)
+      .catch(() => {});
+  }, [isCitizen, selectedDeviceId, user]);
 
   useEffect(() => {
     loadData();
@@ -116,8 +161,13 @@ export const DevicesPage: React.FC = () => {
           try {
             const data: HardwareTelemetry = JSON.parse(e.data);
             setNowMs(Date.now());
-            setLatestTelemetry(data);
-            setTelemetryHistory((prev) => [...prev.slice(-24), data]);
+            const activeTarget = selectedDeviceId || 'CSP-Triage-V1';
+            if (data.deviceIdentifier === activeTarget || !selectedDeviceId) {
+              setLatestTelemetry(data);
+              if (data.bridgeConnected !== false && data.deviceState !== 'DISCONNECTED') {
+                setTelemetryHistory((prev) => [...prev.slice(-24), data]);
+              }
+            }
           } catch (err) {
             console.error('Failed to parse incoming hardware telemetry SSE:', err);
           }
@@ -133,7 +183,7 @@ export const DevicesPage: React.FC = () => {
       if (activeSource) activeSource.close();
       clearInterval(interval);
     };
-  }, [loadData, token]);
+  }, [loadData, selectedDeviceId, token]);
 
   const handleStartPairing = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,8 +191,9 @@ export const DevicesPage: React.FC = () => {
     setIsPairingLoading(true);
     setPairingError(null);
     try {
-      const challenge = await deviceApi.requestPairingChallenge(pairingDevId.trim());
-      setPairingChallenge(challenge.challengeToken);
+      const challenge = await deviceApi.requestPairingChallenge('ESP32_TRIAGE');
+      setPairingChallenge(challenge.challengeCode);
+      setPairingSecret(challenge.claimSecret);
       setPairingStep('CLAIM');
     } catch (err: any) {
       setPairingError(
@@ -162,9 +213,10 @@ export const DevicesPage: React.FC = () => {
       const res = await deviceApi.claimDevice(
         pairingDevId.trim(),
         pairingChallenge,
-        pairingSecret.trim()
+        pairingSecret.trim(),
+        'ESP32_TRIAGE'
       );
-      setProvisionedToken(res.token);
+      setProvisionedToken(res.rawDeviceToken);
       setPairingStep('SUCCESS');
       loadData();
     } catch (err: any) {
@@ -182,6 +234,7 @@ export const DevicesPage: React.FC = () => {
     try {
       await deviceApi.unpairDevice(unpairTargetId);
       setUnpairTargetId(null);
+      setSelectedDeviceId(null);
       loadData();
     } finally {
       setIsUnpairing(false);
@@ -191,6 +244,7 @@ export const DevicesPage: React.FC = () => {
   const openPairFlow = () => {
     setPairingDevId('CSP-Triage-V1');
     setPairingChallenge(null);
+    setPairingSecret('');
     setPairingStep('ID');
     setProvisionedToken(null);
     setPairingError(null);
@@ -198,10 +252,10 @@ export const DevicesPage: React.FC = () => {
   };
 
   const renderStatePill = (state?: string) => {
-    const label = (state || 'STANDBY').replace(/_/g, ' ');
+    const label = (state || 'DISCONNECTED').replace(/_/g, ' ');
     let cls =
       'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]';
-    if (state === 'NORMAL_MONITORING') {
+    if (state === 'NORMAL_MONITORING' || state === 'BLE_CONNECTED') {
       cls =
         'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-300';
     } else if (state === 'IMPACT_CANDIDATE' || state === 'IMMOBILITY_CHECK') {
@@ -227,6 +281,7 @@ export const DevicesPage: React.FC = () => {
   };
 
   const renderModePill = (mode?: string) => {
+    if (!mode) return null;
     if (mode === 'SIMULATION') {
       return (
         <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/45 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
@@ -242,6 +297,15 @@ export const DevicesPage: React.FC = () => {
       </span>
     );
   };
+
+  const mpuAvailable = isHardwareLive && latestTelemetry?.mpu6050Available !== false;
+  const maxAvailable = isHardwareLive && latestTelemetry?.max30102Available !== false;
+  const fingerDetected = isHardwareLive && latestTelemetry?.fingerDetected === true;
+  const buzzerActive = isHardwareLive && latestTelemetry?.buzzerActive === true;
+  const isEmergencyState =
+    isHardwareLive &&
+    (latestTelemetry?.deviceState === 'COUNTDOWN' ||
+      latestTelemetry?.deviceState === 'EMERGENCY_ALERT');
 
   const eventColumns: DataTableColumn<DetectionEvent>[] = [
     {
@@ -259,7 +323,9 @@ export const DevicesPage: React.FC = () => {
       header: 'Peak Acceleration',
       render: (evt) => (
         <span className="font-mono font-bold text-[#DC2626] dark:text-rose-300 tabular-nums">
-          {evt.accelerationMagnitude ? `${evt.accelerationMagnitude.toFixed(2)} g` : '3.85 g'}
+          {evt.accelerationMagnitude !== undefined && evt.accelerationMagnitude !== null
+            ? `${evt.accelerationMagnitude.toFixed(2)} g`
+            : 'Unavailable'}
         </span>
       ),
     },
@@ -268,7 +334,9 @@ export const DevicesPage: React.FC = () => {
       header: 'Stillness',
       render: (evt) => (
         <span className="font-mono tabular-nums">
-          {evt.postImpactInactivitySec ? `${evt.postImpactInactivitySec}s` : '15s'}
+          {evt.postImpactInactivitySec !== undefined && evt.postImpactInactivitySec !== null
+            ? `${evt.postImpactInactivitySec}s`
+            : 'Unavailable'}
         </span>
       ),
     },
@@ -277,7 +345,7 @@ export const DevicesPage: React.FC = () => {
       header: 'Event ID',
       render: (evt) => (
         <span className="font-mono font-semibold text-[#2563EB] dark:text-[#38BDF8]">
-          {evt.id ? `#${evt.id}` : 'Dispatched'}
+          {evt.id ? `#${evt.id}` : 'Pending'}
         </span>
       ),
     },
@@ -286,7 +354,7 @@ export const DevicesPage: React.FC = () => {
       header: 'Timestamp',
       render: (evt) => (
         <span className="text-xs text-[var(--text-secondary)] whitespace-nowrap">
-          {evt.createdAt ? new Date(evt.createdAt).toLocaleString() : 'Recent'}
+          {evt.createdAt ? new Date(evt.createdAt).toLocaleString() : 'Unavailable'}
         </span>
       ),
     },
@@ -317,22 +385,28 @@ export const DevicesPage: React.FC = () => {
             ? 'My ESP32 Hardware Triage & Physiological Monitoring'
             : 'ESP32 Hardware Triage & Telemetry Fleet'
         }
-        description={
-          isCitizen
-            ? 'Paired ESP32 DevKit telemetry, optical PPG heart rate/SpO2, 6-DOF IMU fall detection, and cloud relay.'
-            : 'Connected fleet health, 20Hz IMU impact monitoring, BLE GATT telemetry, and device diagnostic logs.'
-        }
+        description="Backend-verified status relayed from the physical ESP32 prototype via the mobile BLE bridge or Wi-Fi HTTPS."
         icon={<Cpu className="h-5 w-5 text-[#16B8C8]" />}
         badge={
-          isTelemetryLive ? (
+          isEmergencyState ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-0.5 text-[11px] font-semibold text-[#DC2626] animate-pulse">
+              <BellRing className="h-3 w-3" />
+              Emergency Detected
+            </span>
+          ) : isHardwareLive ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/45 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-[#10B981] animate-pulse" />
-              Live Hardware Feed
+              BLE Bridge Connected & Live
+            </span>
+          ) : isTelemetryStale ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/45 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              <Clock className="h-3 w-3" />
+              Telemetry Stale (&gt;20s)
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
-              <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-              Standby (Cached)
+              <BluetoothOff className="h-3 w-3" />
+              {selectedDevice ? 'Hardware Disconnected' : 'No Hardware Paired'}
             </span>
           )
         }
@@ -356,39 +430,136 @@ export const DevicesPage: React.FC = () => {
         }
       />
 
-      {/* Live Physiological & Motion Metrics */}
+      {loadError && (
+        <div className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/35 px-4 py-3 text-xs font-medium text-[#DC2626] dark:text-rose-300 flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
+
+      {/* Architecture Notice & Hardware/Bridge Connection State */}
       <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-color)]">
           <div className="flex items-center gap-2">
-            <Activity className="h-4.5 w-4.5 text-[#DC2626]" />
+            <Bluetooth className="h-4.5 w-4.5 text-[#16B8C8]" />
             <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
-              Live ESP32 Physiological & Motion Metrics
+              Real-Time Hardware Connection & Bridge Status
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {renderModePill(latestTelemetry?.operatingMode)}
-            {renderStatePill(latestTelemetry?.deviceState)}
+            {renderModePill(isHardwareLive ? latestTelemetry?.operatingMode : undefined)}
+            {renderStatePill(
+              isHardwareLive
+                ? latestTelemetry?.deviceState
+                : isTelemetryStale
+                ? 'TELEMETRY_STALE'
+                : 'DISCONNECTED'
+            )}
+            <span
+              className={cn(
+                'inline-flex items-center rounded-md border px-2.5 py-0.5 text-[11px] font-bold',
+                buzzerActive
+                  ? 'border-rose-300 bg-rose-50 text-[#DC2626]'
+                  : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+              )}
+            >
+              {buzzerActive ? 'BUZZER: ACTIVE' : 'BUZZER: SILENT'}
+            </span>
           </div>
         </div>
 
+        {/* Distinct Connectivity Breakdown Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+            <span className="text-[11px] text-[var(--text-secondary)] block">Device Identifier</span>
+            <p className="font-mono font-bold text-[var(--text-primary)] mt-1">
+              {selectedDevice?.deviceIdentifier || 'None paired'}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+            <span className="text-[11px] text-[var(--text-secondary)] block">BLE / Relay Bridge</span>
+            <p
+              className={cn(
+                'font-bold mt-1',
+                bridgeConnected ? 'text-[#10B981]' : 'text-[var(--text-secondary)]'
+              )}
+            >
+              {bridgeConnected
+                ? `Connected (${latestTelemetry?.transportSource || selectedDevice?.lastTransport || 'BLE_BRIDGE'})`
+                : 'Disconnected'}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+            <span className="text-[11px] text-[var(--text-secondary)] block">Last Telemetry Timestamp</span>
+            <p className="font-mono font-semibold text-[var(--text-primary)] mt-1">
+              {effectiveTelemetryAt
+                ? new Date(effectiveTelemetryAt).toLocaleString()
+                : 'No telemetry yet'}
+            </p>
+          </div>
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+            <span className="text-[11px] text-[var(--text-secondary)] block">Last Bridge Sync</span>
+            <p className="font-mono font-semibold text-[var(--text-primary)] mt-1">
+              {selectedDevice?.lastSyncedAt
+                ? new Date(selectedDevice.lastSyncedAt).toLocaleString()
+                : 'Unavailable'}
+            </p>
+          </div>
+        </div>
+
+        {!isHardwareLive && (
+          <div
+            className={cn(
+              'rounded-lg border p-3.5 text-xs flex items-start gap-2.5',
+              isTelemetryStale
+                ? 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/35 text-amber-900 dark:text-amber-200'
+                : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+            )}
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">
+                {isTelemetryStale
+                  ? 'Telemetry Stale — Live Sensor Values Hidden'
+                  : 'Hardware Disconnected — No Live Sensor Stream'}
+              </p>
+              <p className="mt-0.5">
+                {isTelemetryStale
+                  ? 'No fresh telemetry packet has arrived in the past 20 seconds. Historical measurements are not shown as live values.'
+                  : 'Connect your ESP32 DevKit v1 prototype over Bluetooth Low Energy (0xFFF0) in the Flutter companion app to stream genuine MPU6050 and MAX30102 readings.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Strict Live-Only Sensor Cards (MPU6050 + MAX30102 + Countdown) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                Heart Rate (PPG)
+                Heart Rate (MAX30102)
               </span>
               <Heart className="h-4.5 w-4.5 text-[#DC2626]" />
             </div>
             <div className="mt-2.5 flex items-baseline gap-1.5">
               <span className="text-3xl font-bold font-mono text-[var(--text-primary)] tabular-nums">
-                {latestTelemetry?.heartRate && latestTelemetry.heartRate > 0
+                {maxAvailable &&
+                fingerDetected &&
+                latestTelemetry?.heartRate &&
+                latestTelemetry.heartRate > 0
                   ? latestTelemetry.heartRate
                   : '--'}
               </span>
               <span className="text-xs font-semibold text-[var(--text-secondary)]">BPM</span>
             </div>
             <p className="mt-2 text-[11px] text-[var(--text-secondary)]">
-              MAX30102 Sensor · Signal: {latestTelemetry?.signalQuality ?? 92}%
+              {!isHardwareLive
+                ? 'Sensor Offline / Stale'
+                : !maxAvailable
+                ? 'MAX30102 Unavailable'
+                : !fingerDetected
+                ? 'No finger on optical sensor'
+                : `Valid PPG · Signal ${latestTelemetry?.signalQuality ?? '--'}%`}
             </p>
           </div>
 
@@ -401,98 +572,105 @@ export const DevicesPage: React.FC = () => {
             </div>
             <div className="mt-2.5 flex items-baseline gap-1.5">
               <span className="text-3xl font-bold font-mono text-[#16B8C8] tabular-nums">
-                {latestTelemetry?.spo2 && latestTelemetry.spo2 > 0
+                {maxAvailable &&
+                fingerDetected &&
+                latestTelemetry?.spo2 &&
+                latestTelemetry.spo2 > 0
                   ? `${latestTelemetry.spo2}%`
                   : '--'}
               </span>
               <span className="text-xs font-semibold text-[var(--text-secondary)]">Sat.</span>
             </div>
             <p className="mt-2 text-[11px] text-[var(--text-secondary)]">
-              Dual Red/IR Optical Ratio
+              {isHardwareLive && fingerDetected
+                ? `Timestamp: ${new Date(effectiveTelemetryAt!).toLocaleTimeString()}`
+                : 'Awaiting valid finger PPG lock'}
             </p>
           </div>
 
           <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                Acceleration Vector
+                MPU6050 6-DOF IMU
               </span>
               <Flame className="h-4.5 w-4.5 text-[#F59E0B]" />
             </div>
             <div className="mt-2.5 flex items-baseline gap-1.5">
               <span className="text-3xl font-bold font-mono text-[#F59E0B] tabular-nums">
-                {latestTelemetry?.accelMagnitude
+                {mpuAvailable &&
+                latestTelemetry?.accelMagnitude !== null &&
+                latestTelemetry?.accelMagnitude !== undefined
                   ? latestTelemetry.accelMagnitude.toFixed(2)
-                  : '1.00'}
+                  : '--'}
               </span>
               <span className="text-xs font-semibold text-[var(--text-secondary)]">|A| g</span>
             </div>
             <p className="mt-2 text-[11px] font-mono text-[var(--text-secondary)]">
-              X: {latestTelemetry?.accelX?.toFixed(2) ?? '0.00'} · Y:{' '}
-              {latestTelemetry?.accelY?.toFixed(2) ?? '0.00'} · Z:{' '}
-              {latestTelemetry?.accelZ?.toFixed(2) ?? '9.81'} m/s²
+              {mpuAvailable && latestTelemetry?.accelX !== null && latestTelemetry?.accelX !== undefined
+                ? `X:${latestTelemetry.accelX.toFixed(2)} Y:${latestTelemetry.accelY?.toFixed(2) ?? '--'} Z:${latestTelemetry.accelZ?.toFixed(2) ?? '--'}`
+                : 'MPU6050 Offline / Unavailable'}
             </p>
+            {mpuAvailable &&
+              latestTelemetry?.gyroMagnitude !== null &&
+              latestTelemetry?.gyroMagnitude !== undefined && (
+                <p className="mt-1 text-[10px] font-mono text-[var(--text-secondary)]">
+                  Gyro |G|: {latestTelemetry.gyroMagnitude.toFixed(1)} °/s
+                </p>
+              )}
           </div>
 
           <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-4">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                Triage Countdown
+                Accident FSM / Countdown
               </span>
-              <Clock className="h-4.5 w-4.5 text-[#2563EB]" />
+              <Activity className="h-4.5 w-4.5 text-[#2563EB]" />
             </div>
             <div className="mt-2.5 flex items-baseline gap-1.5">
               <span
                 className={cn(
                   'text-3xl font-bold font-mono tabular-nums',
-                  latestTelemetry?.countdownSec && latestTelemetry.countdownSec > 0
-                    ? 'text-[#DC2626] animate-pulse'
-                    : 'text-[var(--text-primary)]'
+                  isEmergencyState ? 'text-[#DC2626] animate-pulse' : 'text-[var(--text-primary)]'
                 )}
               >
-                {latestTelemetry?.countdownSec && latestTelemetry.countdownSec > 0
+                {!isHardwareLive
+                  ? 'Offline'
+                  : latestTelemetry?.countdownSec && latestTelemetry.countdownSec > 0
                   ? `${latestTelemetry.countdownSec}s`
                   : 'Armed'}
               </span>
-              <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                {latestTelemetry?.countdownSec && latestTelemetry.countdownSec > 0
-                  ? 'Escalating'
-                  : 'Standby'}
-              </span>
             </div>
             <p className="mt-2 text-[11px] text-[var(--text-secondary)]">
-              15s Impact Auto-Dispatch Pipeline
+              Impact &ge; 3.2g + 3s stillness trigger
             </p>
           </div>
         </div>
 
-        {/* Sensor Trend Strip */}
-        {telemetryHistory.length > 0 && (
+        {/* Live Sensor Trend Strip (Only shown for non-stale telemetry) */}
+        {telemetryHistory.length > 0 && isHardwareLive && (
           <div className="pt-3 border-t border-[var(--border-color)]">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                Recent Telemetry Samples ({telemetryHistory.length})
+                Recent Telemetry Stream ({telemetryHistory.length} packets)
               </span>
               <span className="text-[11px] font-mono text-[var(--text-secondary)]">
-                Updated:{' '}
-                {latestTelemetry?.createdAt
-                  ? new Date(latestTelemetry.createdAt).toLocaleTimeString()
-                  : 'Just now'}
+                Latest: {effectiveTelemetryAt ? new Date(effectiveTelemetryAt).toLocaleTimeString() : '--'}
               </span>
             </div>
             <div className="h-20 flex items-end gap-1.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-2.5 overflow-x-auto">
               {telemetryHistory.map((t, idx) => {
-                const hrHeight = Math.min(Math.max(((t.heartRate || 75) - 40) * 1.2, 12), 100);
-                const isImpact = (t.accelMagnitude || 1.0) > 2.5;
+                const mag = t.accelMagnitude ?? 0;
+                const barHeight = Math.min(Math.max(mag * 18, 12), 100);
+                const isImpact = mag >= 3.2;
                 return (
                   <div key={idx} className="flex-1 min-w-[10px] h-full flex items-end">
                     <div
-                      style={{ height: `${hrHeight}%` }}
+                      style={{ height: `${barHeight}%` }}
                       className={cn(
                         'w-full rounded-t transition-all',
                         isImpact ? 'bg-[#DC2626]' : 'bg-[#2563EB] dark:bg-[#16B8C8]'
                       )}
-                      title={`BPM: ${t.heartRate || '--'} | Accel: ${t.accelMagnitude?.toFixed(2)}g | State: ${t.deviceState}`}
+                      title={`|A|: ${t.accelMagnitude?.toFixed(2) ?? '--'}g | HR: ${t.heartRate ?? '--'} | State: ${t.deviceState}`}
                     />
                   </div>
                 );
@@ -512,7 +690,7 @@ export const DevicesPage: React.FC = () => {
           <EmptyState
             icon={<Cpu className="h-6 w-6" />}
             title="No ESP32 Devices Enrolled"
-            description="Enroll your ESP32 triage module (CSP-Triage-V1) or launch the mobile companion app to bind a device."
+            description="Enroll your ESP32 triage module (CSP-Triage-V1) or launch the Flutter companion app to bind physical hardware."
             action={
               <PrimaryButton
                 size="sm"
@@ -526,14 +704,25 @@ export const DevicesPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {devices.map((device) => {
-              const isStreaming =
-                device.lastSyncedAt &&
-                nowMs - new Date(device.lastSyncedAt).getTime() < 30000;
+              const devTs = device.lastTelemetryAt
+                ? new Date(device.lastTelemetryAt).getTime()
+                : null;
+              const isStreaming = Boolean(
+                device.bridgeConnected &&
+                  devTs !== null &&
+                  nowMs - devTs < TELEMETRY_STALE_WINDOW_MS
+              );
 
               return (
                 <article
                   key={device.id}
-                  className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4"
+                  onClick={() => setSelectedDeviceId(device.deviceIdentifier)}
+                  className={cn(
+                    'rounded-xl border bg-[var(--bg-surface)] p-5 space-y-4 cursor-pointer transition-colors',
+                    selectedDevice?.deviceIdentifier === device.deviceIdentifier
+                      ? 'border-[#2563EB]'
+                      : 'border-[var(--border-color)]'
+                  )}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
@@ -550,14 +739,16 @@ export const DevicesPage: React.FC = () => {
                               'rounded-full px-2 py-0.5 text-[10px] font-bold border',
                               isStreaming
                                 ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-300'
+                                : device.bridgeConnected
+                                ? 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/45 text-amber-800 dark:text-amber-300'
                                 : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
                             )}
                           >
                             {isStreaming
-                              ? 'ONLINE'
-                              : device.lastSyncedAt
-                              ? 'STANDBY'
-                              : 'ENROLLED'}
+                              ? 'BRIDGE LIVE'
+                              : device.bridgeConnected
+                              ? 'TELEMETRY STALE'
+                              : 'DISCONNECTED'}
                           </span>
                         </div>
                         <p className="text-xs text-[var(--text-secondary)] mt-0.5">
@@ -567,7 +758,10 @@ export const DevicesPage: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div
+                      className="flex items-center gap-1.5 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <SecondaryButton size="sm" onClick={loadData}>
                         Refresh
                       </SecondaryButton>
@@ -602,28 +796,23 @@ export const DevicesPage: React.FC = () => {
                         {device.sensors || 'MPU6050 + MAX30102'}
                       </p>
                       <p className="text-[10px] text-[var(--text-secondary)]">
-                        {device.imuSamplingRate || '20Hz IMU / 5Hz PPG'}
+                        {device.imuSamplingRate || '20Hz IMU / 5Hz BLE'}
                       </p>
                     </div>
                     <div>
                       <span className="text-[11px] text-[var(--text-secondary)] block">
                         BLE GATT Service
                       </span>
-                      <p
-                        className="font-mono text-[10px] text-[var(--text-primary)] truncate"
-                        title={
-                          device.bleGattService || '0000FFF0-0000-1000-8000-00805F9B34FB'
-                        }
-                      >
+                      <p className="font-mono text-[10px] text-[var(--text-primary)] truncate">
                         {device.bleGattService || '0000FFF0-0000-1000-8000-00805F9B34FB'}
                       </p>
                     </div>
                     <div>
                       <span className="text-[11px] text-[var(--text-secondary)] block">
-                        Firmware Build
+                        Transport
                       </span>
                       <p className="font-semibold text-[var(--text-primary)] truncate">
-                        {device.firmwareVersion || 'CSP-Triage-V1'}
+                        {device.lastTransport || 'BLE_BRIDGE'}
                       </p>
                     </div>
                   </div>
@@ -631,10 +820,10 @@ export const DevicesPage: React.FC = () => {
                   <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
                     <span>Enrolled: {new Date(device.createdAt).toLocaleDateString()}</span>
                     <span>
-                      Last Sync:{' '}
-                      {device.lastSyncedAt
-                        ? new Date(device.lastSyncedAt).toLocaleTimeString()
-                        : 'Recent'}
+                      Last Telemetry:{' '}
+                      {device.lastTelemetryAt
+                        ? new Date(device.lastTelemetryAt).toLocaleTimeString()
+                        : 'None'}
                     </span>
                   </div>
                 </article>
@@ -644,25 +833,23 @@ export const DevicesPage: React.FC = () => {
         )}
       </section>
 
-      {/* Hardware Trauma Events Log (Admin/Staff) */}
-      {!isCitizen && (
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-[#F59E0B]" />
-              Hardware Accident Detection Events ({events.length})
-            </h2>
-          </div>
+      {/* Hardware Trauma Events Log */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 text-[#F59E0B]" />
+            Hardware Accident Detection Events ({events.length})
+          </h2>
+        </div>
 
-          <DataTable
-            data={events}
-            columns={eventColumns}
-            getRowKey={(evt, ) => evt.id ?? `${evt.eventType}-${evt.createdAt || Math.random()}`}
-            emptyTitle="No hardware trauma events logged"
-            emptyDescription="ESP32 hardware is monitoring continuously in baseline state."
-          />
-        </section>
-      )}
+        <DataTable
+          data={events}
+          columns={eventColumns}
+          getRowKey={(evt) => evt.id ?? `${evt.eventType}-${evt.createdAt || 'evt'}`}
+          emptyTitle="No hardware trauma events logged"
+          emptyDescription="Verified impact events from ESP32 BLE or Wi-Fi will appear here."
+        />
+      </section>
 
       {/* Raw Telemetry JSON Modal */}
       {selectedRawJson && (
@@ -670,7 +857,7 @@ export const DevicesPage: React.FC = () => {
           isOpen={true}
           onClose={() => setSelectedRawJson(null)}
           title="ESP32 Raw Telemetry Payload"
-          subtitle="Unpacked packet from GATT Live Telemetry characteristic"
+          subtitle="Unpacked packet from GATT Emergency/Telemetry characteristic"
           maxWidth="md"
         >
           <pre className="rounded-lg border border-[var(--border-color)] bg-[#080F1F] p-4 font-mono text-xs text-emerald-400 overflow-x-auto max-h-96">
@@ -741,19 +928,14 @@ export const DevicesPage: React.FC = () => {
               <form onSubmit={handleClaimDevice} className="space-y-4">
                 <div className="rounded-lg border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/35 p-3 text-xs space-y-1">
                   <span className="font-bold text-[var(--text-primary)]">
-                    Pairing Challenge Generated
+                    Pairing Challenge Issued
                   </span>
                   <p className="font-mono text-[11px] text-[#2563EB] dark:text-blue-300 break-all">
-                    Challenge: {pairingChallenge}
+                    Challenge Code: {pairingChallenge}
                   </p>
                 </div>
 
-                <FormField
-                  label="Hardware Secret Code"
-                  htmlFor="pairSecret"
-                  required
-                  hint="Default hardware test secret: 123456."
-                >
+                <FormField label="One-Time Claim Secret" htmlFor="pairSecret" required>
                   <FormInput
                     id="pairSecret"
                     type="text"
@@ -790,7 +972,7 @@ export const DevicesPage: React.FC = () => {
                     Device Successfully Paired
                   </h4>
                   <p className="text-xs text-[var(--text-secondary)] mt-1">
-                    {pairingDevId} is now securely bound to your emergency profile.
+                    {pairingDevId} is now bound to your account in Neon PostgreSQL.
                   </p>
                 </div>
 
@@ -803,7 +985,7 @@ export const DevicesPage: React.FC = () => {
                       {provisionedToken}
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      Flash into ESP32 NVS or BLE Characteristic <code>FFF3</code> using{' '}
+                      Provision automatically via Flutter BLE bridge or send to GATT <code>0xFFF3</code> as{' '}
                       <code>PROVISION:{provisionedToken}</code>.
                     </p>
                   </div>

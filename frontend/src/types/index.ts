@@ -196,12 +196,23 @@ export interface HardwareDevice {
   hardwareModel?: string;
   sensors?: string;
   bleGattService?: string;
-  latestHeartRate?: number;
-  latestSpo2?: number;
-  latestSignalQuality?: number;
-  latestAccelMagnitude?: number;
+  bridgeConnected?: boolean;
+  lastBridgeStatusAt?: string;
+  lastTransport?: string;
+  latestHeartRate?: number | null;
+  latestSpo2?: number | null;
+  latestSignalQuality?: number | null;
+  latestAccelMagnitude?: number | null;
+  latestGyroMagnitude?: number | null;
   latestDeviceState?: string;
   operatingMode?: string;
+  latestSensorFlags?: number | null;
+  latestMpu6050Available?: boolean | null;
+  latestMax30102Available?: boolean | null;
+  latestFingerDetected?: boolean | null;
+  latestBuzzerActive?: boolean | null;
+  latestBridgeConnected?: boolean | null;
+  latestTransportSource?: string | null;
   lastTelemetryAt?: string;
 }
 
@@ -212,15 +223,27 @@ export interface HardwareTelemetry {
   deviceIdentifier: string;
   deviceState: string;
   operatingMode: string;
-  heartRate?: number;
-  spo2?: number;
-  signalQuality?: number;
-  accelX?: number;
-  accelY?: number;
-  accelZ?: number;
-  accelMagnitude?: number;
-  countdownSec?: number;
-  timestampMillis?: number;
+  heartRate?: number | null;
+  spo2?: number | null;
+  signalQuality?: number | null;
+  accelX?: number | null;
+  accelY?: number | null;
+  accelZ?: number | null;
+  accelMagnitude?: number | null;
+  gyroX?: number | null;
+  gyroY?: number | null;
+  gyroZ?: number | null;
+  gyroMagnitude?: number | null;
+  sensorFlags?: number | null;
+  mpu6050Available?: boolean | null;
+  max30102Available?: boolean | null;
+  fingerDetected?: boolean | null;
+  buzzerActive?: boolean | null;
+  bridgeConnected?: boolean | null;
+  transportSource?: string | null;
+  countdownSec?: number | null;
+  timestampMillis?: number | null;
+  sensorTimestampMs?: number | null;
   createdAt?: string;
 }
 

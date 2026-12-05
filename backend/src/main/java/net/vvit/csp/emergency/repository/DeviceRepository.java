@@ -9,6 +9,7 @@ import java.util.Optional;
 
 @Repository
 public interface DeviceRepository extends JpaRepository<UserDevice, Long> {
+    List<UserDevice> findByIsActiveTrue();
     List<UserDevice> findByUserId(Long userId);
     List<UserDevice> findByUserIdAndIsActiveTrue(Long userId);
     Optional<UserDevice> findByDeviceIdentifier(String deviceIdentifier);

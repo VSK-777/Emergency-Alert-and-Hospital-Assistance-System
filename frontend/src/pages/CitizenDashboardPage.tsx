@@ -134,8 +134,42 @@ export const CitizenDashboardPage: React.FC = () => {
 
   useEffect(() => {
     loadData();
+
+    let cancelled = false;
+    let source: EventSource | null = null;
+    emergencyApi
+      .createSseSource()
+      .then((es) => {
+        if (cancelled) {
+          es.close();
+          return;
+        }
+        source = es;
+        es.addEventListener('HARDWARE_TELEMETRY', (e: MessageEvent) => {
+          try {
+            const telem: HardwareTelemetry = JSON.parse(e.data);
+            setLatestTelemetry(telem);
+          } catch {}
+        });
+        es.addEventListener('EMERGENCY_ALERT', (e: MessageEvent) => {
+          try {
+            const inc: EmergencyIncident = JSON.parse(e.data);
+            if (inc.status === 'RESOLVED' || inc.status === 'CANCELLED') {
+              setActiveEmergency((prev) => (prev?.id === inc.id ? null : prev));
+            } else {
+              setActiveEmergency(inc);
+            }
+          } catch {}
+        });
+      })
+      .catch(() => {});
+
     const interval = setInterval(loadData, 8000);
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      if (source) source.close();
+      clearInterval(interval);
+    };
   }, [loadData]);
 
   const sortedHospitals = useMemo(() => {

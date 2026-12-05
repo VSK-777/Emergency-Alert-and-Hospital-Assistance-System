@@ -128,13 +128,17 @@ bool mpu_detected = false;
 bool max30102_detected = false;
 bool finger_detected = false;
 
-// Measured & Synthetic Values
-float accel_x_g = 0.0f, accel_y_g = 0.0f, accel_z_g = 1.0f;
-float accel_mag_g = 1.0f;
-float peak_accel_g = 1.0f;
+// Measured & Real Sensor Values
+float accel_x_g = 0.0f, accel_y_g = 0.0f, accel_z_g = 0.0f;
+float accel_mag_g = 0.0f;
+float gyro_x_dps = 0.0f, gyro_y_dps = 0.0f, gyro_z_dps = 0.0f;
+float gyro_mag_dps = 0.0f;
+float peak_accel_g = 0.0f;
 uint8_t current_hr = 0;
 uint8_t current_spo2 = 0;
 uint8_t signal_quality = 0;
+
+unsigned long last_sensor_probe_time = 0;
 
 // State Machine Timers & Thresholds
 const float IMPACT_THRESHOLD_G = 3.2f;       // Trigger candidate if |A| > 3.2g
@@ -185,27 +189,46 @@ bool initMPU6050() {
     if (Wire.endTransmission() != 0) return false;
 
     Wire.beginTransmission(MPU6050_I2C_ADDR);
+    Wire.write(0x1B); // GYRO_CONFIG register
+    Wire.write(0x08); // +/- 500 deg/s range (65.5 LSB/(deg/s))
+    if (Wire.endTransmission() != 0) return false;
+
+    Wire.beginTransmission(MPU6050_I2C_ADDR);
     Wire.write(0x1C); // ACCEL_CONFIG register
     Wire.write(0x10); // +/- 8g range (4096 LSB/g)
     if (Wire.endTransmission() != 0) return false;
     return true;
 }
 
-void readMPU6050(float &ax, float &ay, float &az, float &amag) {
+bool readMPU6050(float &ax, float &ay, float &az, float &amag,
+                 float &gx, float &gy, float &gz, float &gmag) {
     Wire.beginTransmission(MPU6050_I2C_ADDR);
     Wire.write(0x3B);
-    if (Wire.endTransmission(false) != 0) return;
+    if (Wire.endTransmission(false) != 0) return false;
 
-    if (Wire.requestFrom((uint8_t)MPU6050_I2C_ADDR, (size_t)6) == 6) {
-        int16_t raw_ax = (Wire.read() << 8) | Wire.read();
-        int16_t raw_ay = (Wire.read() << 8) | Wire.read();
-        int16_t raw_az = (Wire.read() << 8) | Wire.read();
-
-        ax = (float)raw_ax / 4096.0f;
-        ay = (float)raw_ay / 4096.0f;
-        az = (float)raw_az / 4096.0f;
-        amag = sqrtf(ax * ax + ay * ay + az * az);
+    if (Wire.requestFrom((uint8_t)MPU6050_I2C_ADDR, (size_t)14) != 14) {
+        return false;
     }
+
+    int16_t raw_ax = (Wire.read() << 8) | Wire.read();
+    int16_t raw_ay = (Wire.read() << 8) | Wire.read();
+    int16_t raw_az = (Wire.read() << 8) | Wire.read();
+    (void)Wire.read(); // TEMP_OUT_H
+    (void)Wire.read(); // TEMP_OUT_L
+    int16_t raw_gx = (Wire.read() << 8) | Wire.read();
+    int16_t raw_gy = (Wire.read() << 8) | Wire.read();
+    int16_t raw_gz = (Wire.read() << 8) | Wire.read();
+
+    ax = (float)raw_ax / 4096.0f;
+    ay = (float)raw_ay / 4096.0f;
+    az = (float)raw_az / 4096.0f;
+    amag = sqrtf(ax * ax + ay * ay + az * az);
+
+    gx = (float)raw_gx / 65.5f;
+    gy = (float)raw_gy / 65.5f;
+    gz = (float)raw_gz / 65.5f;
+    gmag = sqrtf(gx * gx + gy * gy + gz * gz);
+    return true;
 }
 
 bool initMAX30102() {
@@ -237,35 +260,130 @@ bool initMAX30102() {
     return true;
 }
 
-void readMAX30102(bool &finger, uint8_t &hr, uint8_t &spo2, uint8_t &quality) {
+bool readMAX30102(bool &finger, uint8_t &hr, uint8_t &spo2, uint8_t &quality) {
+    static float dc_ir = 0.0f;
+    static float dc_red = 0.0f;
+    static float prev_ac_ir = 0.0f;
+    static float ac_ir_min = 1e9f, ac_ir_max = -1e9f;
+    static float ac_red_min = 1e9f, ac_red_max = -1e9f;
+    static unsigned long window_start_ms = 0;
+    static unsigned long last_beat_ms = 0;
+    static bool rising = false;
+    static uint32_t rr_intervals[4] = {0, 0, 0, 0};
+    static uint8_t rr_count = 0;
+    static uint8_t rr_index = 0;
+
     Wire.beginTransmission(MAX30102_I2C_ADDR);
-    Wire.write(0x07);
+    Wire.write(0x07); // FIFO_DATA
     if (Wire.endTransmission(false) != 0) {
         finger = false; hr = 0; spo2 = 0; quality = 0;
-        return;
+        dc_ir = 0.0f; dc_red = 0.0f; rr_count = 0;
+        return false;
     }
 
-    if (Wire.requestFrom((uint8_t)MAX30102_I2C_ADDR, (size_t)6) == 6) {
-        uint32_t red = ((uint32_t)Wire.read() << 16) | ((uint32_t)Wire.read() << 8) | Wire.read();
-        uint32_t ir  = ((uint32_t)Wire.read() << 16) | ((uint32_t)Wire.read() << 8) | Wire.read();
-        red &= 0x03FFFF;
-        ir  &= 0x03FFFF;
+    if (Wire.requestFrom((uint8_t)MAX30102_I2C_ADDR, (size_t)6) != 6) {
+        finger = false; hr = 0; spo2 = 0; quality = 0;
+        return false;
+    }
 
-        if (ir > 50000) {
-            finger = true;
-            static uint8_t simulated_hr = 72;
-            static int hr_drift = 1;
-            simulated_hr += hr_drift;
-            if (simulated_hr > 84) hr_drift = -1;
-            if (simulated_hr < 68) hr_drift = 1;
+    uint32_t red = ((uint32_t)Wire.read() << 16) | ((uint32_t)Wire.read() << 8) | Wire.read();
+    uint32_t ir  = ((uint32_t)Wire.read() << 16) | ((uint32_t)Wire.read() << 8) | Wire.read();
+    red &= 0x03FFFF;
+    ir  &= 0x03FFFF;
 
-            hr = simulated_hr;
-            spo2 = 98;
-            quality = 92;
-        } else {
-            finger = false; hr = 0; spo2 = 0; quality = 0;
+    if (ir <= 50000) {
+        finger = false;
+        hr = 0;
+        spo2 = 0;
+        quality = 0;
+        dc_ir = 0.0f;
+        dc_red = 0.0f;
+        prev_ac_ir = 0.0f;
+        rising = false;
+        last_beat_ms = 0;
+        rr_count = 0;
+        rr_index = 0;
+        ac_ir_min = 1e9f; ac_ir_max = -1e9f;
+        ac_red_min = 1e9f; ac_red_max = -1e9f;
+        return true;
+    }
+
+    finger = true;
+    unsigned long now_ms = millis();
+
+    if (dc_ir == 0.0f) {
+        dc_ir = (float)ir;
+        dc_red = (float)red;
+        window_start_ms = now_ms;
+    } else {
+        dc_ir = 0.92f * dc_ir + 0.08f * (float)ir;
+        dc_red = 0.92f * dc_red + 0.08f * (float)red;
+    }
+
+    float ac_ir = (float)ir - dc_ir;
+    float ac_red = (float)red - dc_red;
+
+    if (ac_ir < ac_ir_min) ac_ir_min = ac_ir;
+    if (ac_ir > ac_ir_max) ac_ir_max = ac_ir;
+    if (ac_red < ac_red_min) ac_red_min = ac_red;
+    if (ac_red > ac_red_max) ac_red_max = ac_red;
+
+    float ir_span = ac_ir_max - ac_ir_min;
+    float red_span = ac_red_max - ac_red_min;
+
+    // Systolic PPG peak crossing with physiological refractory bounds (40..200 BPM)
+    if (ac_ir > prev_ac_ir) {
+        rising = true;
+    } else if (rising && prev_ac_ir > (ir_span * 0.18f) && prev_ac_ir > 15.0f) {
+        rising = false;
+        if (last_beat_ms > 0) {
+            uint32_t delta = (uint32_t)(now_ms - last_beat_ms);
+            if (delta >= 300 && delta <= 1500) {
+                rr_intervals[rr_index] = delta;
+                rr_index = (rr_index + 1) % 4;
+                if (rr_count < 4) rr_count++;
+            }
         }
+        last_beat_ms = now_ms;
     }
+    prev_ac_ir = ac_ir;
+
+    if (rr_count >= 2 && (now_ms - last_beat_ms) <= 3000) {
+        uint32_t sum_rr = 0;
+        for (uint8_t i = 0; i < rr_count; i++) sum_rr += rr_intervals[i];
+        float avg_rr = (float)sum_rr / (float)rr_count;
+        uint32_t computed_hr = (uint32_t)lroundf(60000.0f / avg_rr);
+        hr = (uint8_t)((computed_hr >= 40 && computed_hr <= 200) ? computed_hr : 0);
+    } else {
+        hr = 0;
+    }
+
+    // Dual Red/IR ratio-of-ratios calculation over stabilized AC modulation window
+    if (dc_ir > 50000.0f && dc_red > 50000.0f && ir_span > 25.0f && red_span > 15.0f) {
+        float perfusion = ir_span / dc_ir;
+        float ratio = (red_span / dc_red) / (ir_span / dc_ir);
+        int computed_spo2 = (int)lroundf(110.0f - 25.0f * ratio);
+        if (computed_spo2 < 70) computed_spo2 = 70;
+        if (computed_spo2 > 100) computed_spo2 = 100;
+        spo2 = (uint8_t)computed_spo2;
+        int q = (int)lroundf(perfusion * 4000.0f);
+        if (q < 30) q = 30;
+        if (q > 99) q = 99;
+        quality = (uint8_t)q;
+    } else {
+        spo2 = 0;
+        quality = (ir > 50000) ? 20 : 0;
+    }
+
+    // Decay rolling AC envelope periodically every 2.5 seconds
+    if (now_ms - window_start_ms >= 2500) {
+        window_start_ms = now_ms;
+        ac_ir_min *= 0.5f;
+        ac_ir_max *= 0.5f;
+        ac_red_min *= 0.5f;
+        ac_red_max *= 0.5f;
+    }
+    return true;
 }
 
 // ============================================================================
@@ -294,7 +412,9 @@ void sendTelemetryNotification() {
     uint8_t flags = 0;
     if (mpu_detected) flags |= SENSOR_FLAG_ACCEL_OK;
     if (max30102_detected && finger_detected) {
-        flags |= SENSOR_FLAG_HR_OK | SENSOR_FLAG_SPO2_OK | SENSOR_FLAG_FINGER_OK;
+        flags |= SENSOR_FLAG_FINGER_OK;
+        if (current_hr > 0) flags |= SENSOR_FLAG_HR_OK;
+        if (current_spo2 > 0) flags |= SENSOR_FLAG_SPO2_OK;
     }
     if (operating_mode == MODE_SIMULATION) {
         flags |= SENSOR_FLAG_SIM_MODE | SENSOR_FLAG_ACCEL_OK | SENSOR_FLAG_HR_OK | SENSOR_FLAG_SPO2_OK | SENSOR_FLAG_FINGER_OK;
@@ -379,6 +499,15 @@ void sendWiFiDirectTelemetry() {
         else if (current_state == STATE_EMERGENCY_ALERT) stateStr = "EMERGENCY_ALERT";
         else if (current_state == STATE_CANCELLED) stateStr = "CANCELLED";
 
+        uint8_t flags = 0;
+        if (mpu_detected) flags |= SENSOR_FLAG_ACCEL_OK;
+        if (max30102_detected && finger_detected) {
+            flags |= SENSOR_FLAG_FINGER_OK;
+            if (current_hr > 0) flags |= SENSOR_FLAG_HR_OK;
+            if (current_spo2 > 0) flags |= SENSOR_FLAG_SPO2_OK;
+        }
+        if (operating_mode == MODE_SIMULATION) flags |= SENSOR_FLAG_SIM_MODE;
+
         String json = String("{") +
             "\"deviceIdentifier\":\"" + BLE_DEVICE_NAME + "\"," +
             "\"heartRate\":" + String(current_hr) + "," +
@@ -388,6 +517,18 @@ void sendWiFiDirectTelemetry() {
             "\"accelY\":" + String(accel_y_g, 2) + "," +
             "\"accelZ\":" + String(accel_z_g, 2) + "," +
             "\"accelMagnitude\":" + String(accel_mag_g, 2) + "," +
+            "\"gyroX\":" + String(gyro_x_dps, 2) + "," +
+            "\"gyroY\":" + String(gyro_y_dps, 2) + "," +
+            "\"gyroZ\":" + String(gyro_z_dps, 2) + "," +
+            "\"gyroMagnitude\":" + String(gyro_mag_dps, 2) + "," +
+            "\"sensorFlags\":" + String(flags) + "," +
+            "\"mpu6050Available\":" + String(mpu_detected ? "true" : "false") + "," +
+            "\"max30102Available\":" + String(max30102_detected ? "true" : "false") + "," +
+            "\"fingerDetected\":" + String(finger_detected ? "true" : "false") + "," +
+            "\"buzzerActive\":" + String(buzzer_state ? "true" : "false") + "," +
+            "\"bridgeConnected\":true," +
+            "\"transportSource\":\"WIFI_DIRECT\"," +
+            "\"sensorTimestampMs\":" + String(millis()) + "," +
             "\"deviceState\":\"" + stateStr + "\"," +
             "\"operatingMode\":\"" + ((operating_mode == MODE_REAL) ? "REAL" : "SIMULATION") + "\"," +
             "\"countdownSec\":" + String(countdown_remaining_sec) +
@@ -423,14 +564,25 @@ void sendWiFiDirectEmergency(uint32_t eventId, int stateCode, float peakG, int h
             "\"deviceIdentifier\":\"" + BLE_DEVICE_NAME + "\"," +
             "\"heartRate\":" + String(hr) + "," +
             "\"spo2\":" + String(spo2) + "," +
-            "\"signalQuality\":95," +
-            "\"accelX\":0.0," +
-            "\"accelY\":0.0," +
-            "\"accelZ\":" + String(peakG, 2) + "," +
+            "\"signalQuality\":" + String(signal_quality) + "," +
+            "\"accelX\":" + String(accel_x_g, 2) + "," +
+            "\"accelY\":" + String(accel_y_g, 2) + "," +
+            "\"accelZ\":" + String(accel_z_g, 2) + "," +
             "\"accelMagnitude\":" + String(peakG, 2) + "," +
+            "\"gyroX\":" + String(gyro_x_dps, 2) + "," +
+            "\"gyroY\":" + String(gyro_y_dps, 2) + "," +
+            "\"gyroZ\":" + String(gyro_z_dps, 2) + "," +
+            "\"gyroMagnitude\":" + String(gyro_mag_dps, 2) + "," +
+            "\"mpu6050Available\":" + String(mpu_detected ? "true" : "false") + "," +
+            "\"max30102Available\":" + String(max30102_detected ? "true" : "false") + "," +
+            "\"fingerDetected\":" + String(finger_detected ? "true" : "false") + "," +
+            "\"buzzerActive\":" + String(buzzer_state ? "true" : "false") + "," +
+            "\"bridgeConnected\":true," +
+            "\"transportSource\":\"WIFI_DIRECT\"," +
+            "\"sensorTimestampMs\":" + String(millis()) + "," +
             "\"deviceState\":\"" + stateStr + "\"," +
             "\"operatingMode\":\"" + ((operating_mode == MODE_REAL) ? "REAL" : "SIMULATION") + "\"," +
-            "\"countdownSec\":0" +
+            "\"countdownSec\":" + String(countdown_remaining_sec) +
             "}";
 
         int code = http.POST(json);
@@ -755,9 +907,46 @@ void loop() {
     if (millis() - last_sensor_read_time >= 50) {
         last_sensor_read_time = millis();
 
-        if (operating_mode == MODE_REAL && mpu_detected) {
-            readMPU6050(accel_x_g, accel_y_g, accel_z_g, accel_mag_g);
-        } else if (operating_mode == MODE_SIMULATION || !mpu_detected) {
+        // Periodically re-probe disconnected I2C sensors in MODE_REAL (hot-plug recovery)
+        if (operating_mode == MODE_REAL && (!mpu_detected || !max30102_detected)) {
+            if (millis() - last_sensor_probe_time >= 2000) {
+                last_sensor_probe_time = millis();
+                if (!mpu_detected) mpu_detected = initMPU6050();
+                if (!max30102_detected) max30102_detected = initMAX30102();
+            }
+        }
+
+        if (operating_mode == MODE_REAL) {
+            if (mpu_detected) {
+                if (!readMPU6050(accel_x_g, accel_y_g, accel_z_g, accel_mag_g,
+                                 gyro_x_dps, gyro_y_dps, gyro_z_dps, gyro_mag_dps)) {
+                    mpu_detected = false;
+                    accel_x_g = 0.0f; accel_y_g = 0.0f; accel_z_g = 0.0f; accel_mag_g = 0.0f;
+                    gyro_x_dps = 0.0f; gyro_y_dps = 0.0f; gyro_z_dps = 0.0f; gyro_mag_dps = 0.0f;
+                    Serial.println("[I2C] MPU6050 communication lost! Marking sensor unavailable.");
+                }
+            } else {
+                accel_x_g = 0.0f; accel_y_g = 0.0f; accel_z_g = 0.0f; accel_mag_g = 0.0f;
+                gyro_x_dps = 0.0f; gyro_y_dps = 0.0f; gyro_z_dps = 0.0f; gyro_mag_dps = 0.0f;
+            }
+
+            if (max30102_detected) {
+                if (!readMAX30102(finger_detected, current_hr, current_spo2, signal_quality)) {
+                    max30102_detected = false;
+                    finger_detected = false;
+                    current_hr = 0;
+                    current_spo2 = 0;
+                    signal_quality = 0;
+                    Serial.println("[I2C] MAX30102 communication lost! Marking sensor unavailable.");
+                }
+            } else {
+                finger_detected = false;
+                current_hr = 0;
+                current_spo2 = 0;
+                signal_quality = 0;
+            }
+        } else {
+            // Explicit SIMULATION Mode (only active when commanded via BLE/Serial "SIM")
             if (current_state == STATE_NORMAL_MONITORING) {
                 static float angle = 0;
                 angle += 0.05f;
@@ -766,11 +955,6 @@ void loop() {
                 accel_z_g = 0.98f + 0.02f * sinf(angle * 2.0f);
                 accel_mag_g = sqrtf(accel_x_g * accel_x_g + accel_y_g * accel_y_g + accel_z_g * accel_z_g);
             }
-        }
-
-        if (operating_mode == MODE_REAL && max30102_detected) {
-            readMAX30102(finger_detected, current_hr, current_spo2, signal_quality);
-        } else if (operating_mode == MODE_SIMULATION || !max30102_detected) {
             finger_detected = true;
             current_hr = 76;
             current_spo2 = 98;

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Cpu, Heart, ArrowUpRight, Gauge } from 'lucide-react';
+import { Activity, Cpu, Heart, ArrowUpRight, Gauge, Radio, AlertTriangle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { HardwareDevice, HardwareTelemetry } from '../../types';
 import { cn } from '../../utils/cn';
@@ -10,6 +10,8 @@ interface HardwareStatusCardProps {
   linkTo?: string;
   className?: string;
 }
+
+const TELEMETRY_STALE_MS = 20000;
 
 export const HardwareStatusCard: React.FC<HardwareStatusCardProps> = ({
   device,
@@ -24,16 +26,31 @@ export const HardwareStatusCard: React.FC<HardwareStatusCardProps> = ({
     return () => clearInterval(id);
   }, []);
 
-  const isStreaming = latestTelemetry?.createdAt
-    ? nowMs - new Date(latestTelemetry.createdAt).getTime() < 20000
-    : device?.lastSyncedAt
-    ? nowMs - new Date(device.lastSyncedAt).getTime() < 30000
-    : false;
+  const telemTs = latestTelemetry?.createdAt
+    ? new Date(latestTelemetry.createdAt).getTime()
+    : device?.lastTelemetryAt
+    ? new Date(device.lastTelemetryAt).getTime()
+    : null;
+
+  const isFresh = telemTs !== null && nowMs - telemTs < TELEMETRY_STALE_MS;
+  const bridgeUp =
+    latestTelemetry?.bridgeConnected !== undefined && latestTelemetry?.bridgeConnected !== null
+      ? latestTelemetry.bridgeConnected
+      : device?.bridgeConnected;
+
+  const isEmergency =
+    isFresh &&
+    (latestTelemetry?.deviceState === 'EMERGENCY_ALERT' ||
+      latestTelemetry?.deviceState === 'COUNTDOWN');
+
+  const isStreaming = Boolean(device && bridgeUp !== false && isFresh);
+  const isStale = Boolean(device && telemTs !== null && !isFresh && bridgeUp !== false);
 
   return (
     <div
       className={cn(
         'rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 flex flex-col justify-between gap-3',
+        isEmergency && 'border-[#DC2626] bg-rose-50/40 dark:bg-rose-950/20',
         className
       )}
     >
@@ -47,7 +64,9 @@ export const HardwareStatusCard: React.FC<HardwareStatusCardProps> = ({
               {device ? device.deviceIdentifier : 'ESP32 Triage Monitor'}
             </h3>
             <p className="text-[11px] text-[var(--text-secondary)] truncate">
-              {device ? `${device.hardwareModel || 'ESP32 DevKit'} · ${device.sensors || 'MPU6050 + MAX30102'}` : 'No wearable paired yet'}
+              {device
+                ? `${device.hardwareModel || 'ESP32 DevKit v1'} · ${device.sensors || 'MPU6050 + MAX30102'}`
+                : 'No hardware paired yet'}
             </p>
           </div>
         </div>
@@ -55,24 +74,40 @@ export const HardwareStatusCard: React.FC<HardwareStatusCardProps> = ({
         <span
           className={cn(
             'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold shrink-0',
-            isStreaming
+            isEmergency
+              ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/45 text-[#DC2626] dark:text-rose-200 animate-pulse'
+              : isStreaming
               ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-              : device
-              ? 'border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/40 text-[#2563EB] dark:text-blue-300'
+              : isStale
+              ? 'border-amber-300 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
               : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
           )}
         >
           <span
             className={cn(
               'h-1.5 w-1.5 rounded-full',
-              isStreaming ? 'bg-[#10B981] animate-pulse' : device ? 'bg-[#2563EB]' : 'bg-slate-400'
+              isEmergency
+                ? 'bg-[#DC2626]'
+                : isStreaming
+                ? 'bg-[#10B981] animate-pulse'
+                : isStale
+                ? 'bg-[#F59E0B]'
+                : 'bg-slate-400'
             )}
           />
-          {isStreaming ? 'Live Stream' : device ? 'Paired · Standby' : 'Unpaired'}
+          {isEmergency
+            ? 'Emergency Detected'
+            : isStreaming
+            ? 'BLE Live Stream'
+            : isStale
+            ? 'Telemetry Stale'
+            : device
+            ? 'Bridge Offline'
+            : 'Unpaired'}
         </span>
       </div>
 
-      {latestTelemetry ? (
+      {isStreaming && latestTelemetry ? (
         <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--border-color)] text-xs">
           <div className="rounded-lg bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 border border-[var(--border-color)]">
             <span className="text-[10px] text-[var(--text-secondary)] flex items-center gap-1">
@@ -80,7 +115,13 @@ export const HardwareStatusCard: React.FC<HardwareStatusCardProps> = ({
               HR
             </span>
             <p className="font-bold text-[var(--text-primary)] font-mono tabular-nums">
-              {latestTelemetry.heartRate || '--'} <span className="text-[10px] font-normal">BPM</span>
+              {latestTelemetry.max30102Available !== false &&
+              latestTelemetry.fingerDetected !== false &&
+              latestTelemetry.heartRate &&
+              latestTelemetry.heartRate > 0
+                ? latestTelemetry.heartRate
+                : '--'}{' '}
+              <span className="text-[10px] font-normal">BPM</span>
             </p>
           </div>
           <div className="rounded-lg bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 border border-[var(--border-color)]">
@@ -89,7 +130,12 @@ export const HardwareStatusCard: React.FC<HardwareStatusCardProps> = ({
               SpO2
             </span>
             <p className="font-bold text-[var(--text-primary)] font-mono tabular-nums">
-              {latestTelemetry.spo2 ? `${latestTelemetry.spo2}%` : '--'}
+              {latestTelemetry.max30102Available !== false &&
+              latestTelemetry.fingerDetected !== false &&
+              latestTelemetry.spo2 &&
+              latestTelemetry.spo2 > 0
+                ? `${latestTelemetry.spo2}%`
+                : '--'}
             </p>
           </div>
           <div className="rounded-lg bg-[var(--bg-surface-secondary)] px-2.5 py-1.5 border border-[var(--border-color)]">
@@ -98,23 +144,40 @@ export const HardwareStatusCard: React.FC<HardwareStatusCardProps> = ({
               IMU
             </span>
             <p className="font-bold text-[var(--text-primary)] font-mono tabular-nums">
-              {latestTelemetry.accelMagnitude ? `${latestTelemetry.accelMagnitude.toFixed(2)}g` : '1.00g'}
+              {latestTelemetry.mpu6050Available !== false &&
+              latestTelemetry.accelMagnitude !== null &&
+              latestTelemetry.accelMagnitude !== undefined
+                ? `${latestTelemetry.accelMagnitude.toFixed(2)}g`
+                : '--'}
             </p>
           </div>
         </div>
       ) : (
-        <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-          {device
-            ? 'Hardware paired via BLE GATT / cloud relay. Continuous fall-impact and cardiac telemetry ready.'
-            : 'Pair your ESP32 triage module or companion watch to enable automatic accident detection.'}
-        </p>
+        <div className="flex items-start gap-2 rounded-lg bg-[var(--bg-surface-secondary)] px-3 py-2 border border-[var(--border-color)] text-[11px] text-[var(--text-secondary)] leading-relaxed">
+          {isStale ? (
+            <AlertTriangle className="h-3.5 w-3.5 text-[#F59E0B] shrink-0 mt-0.5" />
+          ) : (
+            <Radio className="h-3.5 w-3.5 text-[var(--text-secondary)] shrink-0 mt-0.5" />
+          )}
+          <span>
+            {!device
+              ? 'Pair ESP32 DevKit v1 (CSP-Triage-V1) in the mobile app BLE bridge to enable hardware accident telemetry.'
+              : isStale
+              ? 'No telemetry received in the last 20s. Old values are hidden until ESP32 resumes streaming.'
+              : 'ESP32 BLE bridge is currently disconnected. Start BLE bridge on mobile to stream sensors.'}
+          </span>
+        </div>
       )}
 
       <div className="flex items-center justify-between pt-2 border-t border-[var(--border-color)]">
         <span className="text-[11px] text-[var(--text-secondary)]">
-          {device?.lastSyncedAt
-            ? `Synced ${new Date(device.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-            : 'Manual SOS always active'}
+          {telemTs
+            ? `Last telemetry ${new Date(telemTs).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              })}`
+            : 'No telemetry recorded yet'}
         </span>
         <Link
           to={linkTo}

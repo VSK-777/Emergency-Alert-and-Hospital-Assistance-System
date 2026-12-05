@@ -103,6 +103,8 @@ class ApiEndpoints {
       '$baseUrl/devices/$id/telemetry/latest';
   static String deviceTelemetryHistory(String id) =>
       '$baseUrl/devices/$id/telemetry/history';
+  static String deviceBridgeStatus(String id) =>
+      '$baseUrl/devices/$id/bridge-status';
   static String get esp32TelemetryLatest =>
       '$baseUrl/devices/CSP-Triage-V1/telemetry/latest';
   static String get esp32TelemetryHistory =>

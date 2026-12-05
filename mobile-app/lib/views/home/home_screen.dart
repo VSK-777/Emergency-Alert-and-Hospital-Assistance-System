@@ -444,12 +444,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                         StatusBadge(
-                          label: hardware.isConnected
+                          label: hardware.pendingUnconfirmedEvents.isNotEmpty
+                              ? 'UNCONFIRMED SOS'
+                              : hardware.isTelemetryStale
+                              ? 'STALE'
+                              : hardware.isConnected
                               ? 'BLE LIVE'
                               : (hardware.hasServerTelemetry
                                     ? 'CLOUD SYNC'
                                     : 'OFFLINE'),
-                          tone: hardware.isConnected
+                          tone: hardware.pendingUnconfirmedEvents.isNotEmpty
+                              ? StatusBadgeTone.danger
+                              : hardware.isTelemetryStale
+                              ? StatusBadgeTone.warning
+                              : hardware.isConnected
                               ? StatusBadgeTone.success
                               : (hardware.hasServerTelemetry
                                     ? StatusBadgeTone.info
@@ -464,7 +472,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         _vitalMiniCell(
                           context,
                           'Heart Rate',
-                          hardware.heartRateBpm != null
+                          (!hardware.isTelemetryStale &&
+                                  hardware.fingerDetected &&
+                                  hardware.heartRateBpm != null)
                               ? '${hardware.heartRateBpm} BPM'
                               : '-- BPM',
                           c.danger,
@@ -473,7 +483,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         _vitalMiniCell(
                           context,
                           'SpO2',
-                          hardware.spo2Percent != null
+                          (!hardware.isTelemetryStale &&
+                                  hardware.fingerDetected &&
+                                  hardware.spo2Percent != null)
                               ? '${hardware.spo2Percent}%'
                               : '--%',
                           c.cyan,
@@ -482,7 +494,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         _vitalMiniCell(
                           context,
                           'IMU G-Force',
-                          hardware.accelMagnitudeG != null
+                          (!hardware.isTelemetryStale &&
+                                  hardware.mpu6050Ready &&
+                                  hardware.accelMagnitudeG != null)
                               ? '${hardware.accelMagnitudeG!.toStringAsFixed(2)}G'
                               : '-- G',
                           c.blue,

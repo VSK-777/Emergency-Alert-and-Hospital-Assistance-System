@@ -39,6 +39,18 @@ public class UserDevice {
     @Column(name = "last_synced_at")
     private LocalDateTime lastSyncedAt;
 
+    @Column(name = "bridge_connected")
+    private Boolean bridgeConnected = false;
+
+    @Column(name = "last_telemetry_at")
+    private LocalDateTime lastTelemetryAt;
+
+    @Column(name = "last_bridge_status_at")
+    private LocalDateTime lastBridgeStatusAt;
+
+    @Column(name = "last_transport", length = 30)
+    private String lastTransport;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
@@ -73,6 +85,18 @@ public class UserDevice {
 
     public LocalDateTime getLastSyncedAt() { return lastSyncedAt; }
     public void setLastSyncedAt(LocalDateTime lastSyncedAt) { this.lastSyncedAt = lastSyncedAt; }
+
+    public Boolean getBridgeConnected() { return bridgeConnected; }
+    public void setBridgeConnected(Boolean bridgeConnected) { this.bridgeConnected = bridgeConnected; }
+
+    public LocalDateTime getLastTelemetryAt() { return lastTelemetryAt; }
+    public void setLastTelemetryAt(LocalDateTime lastTelemetryAt) { this.lastTelemetryAt = lastTelemetryAt; }
+
+    public LocalDateTime getLastBridgeStatusAt() { return lastBridgeStatusAt; }
+    public void setLastBridgeStatusAt(LocalDateTime lastBridgeStatusAt) { this.lastBridgeStatusAt = lastBridgeStatusAt; }
+
+    public String getLastTransport() { return lastTransport; }
+    public void setLastTransport(String lastTransport) { this.lastTransport = lastTransport; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

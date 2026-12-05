@@ -1,7 +1,6 @@
 package net.vvit.csp.emergency.dto;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import net.vvit.csp.emergency.model.HardwareTelemetry;
 
 import java.time.LocalDateTime;
@@ -26,8 +25,22 @@ public class HardwareTelemetryDto {
     private Double accelZ;
     private Double accelMagnitude;
 
+    private Double gyroX;
+    private Double gyroY;
+    private Double gyroZ;
+    private Double gyroMagnitude;
+
+    private Integer sensorFlags;
+    private Boolean mpu6050Available;
+    private Boolean max30102Available;
+    private Boolean fingerDetected;
+    private Boolean buzzerActive;
+    private Boolean bridgeConnected;
+    private String transportSource;
+
     private Integer countdownSec;
     private Long timestampMillis;
+    private Long sensorTimestampMs;
     private LocalDateTime createdAt;
 
     public HardwareTelemetryDto() {}
@@ -44,7 +57,19 @@ public class HardwareTelemetryDto {
         dto.setAccelY(entity.getAccelY());
         dto.setAccelZ(entity.getAccelZ());
         dto.setAccelMagnitude(entity.getAccelMagnitude());
+        dto.setGyroX(entity.getGyroX());
+        dto.setGyroY(entity.getGyroY());
+        dto.setGyroZ(entity.getGyroZ());
+        dto.setGyroMagnitude(entity.getGyroMagnitude());
+        dto.setSensorFlags(entity.getSensorFlags());
+        dto.setMpu6050Available(entity.getMpu6050Available());
+        dto.setMax30102Available(entity.getMax30102Available());
+        dto.setFingerDetected(entity.getFingerDetected());
+        dto.setBuzzerActive(entity.getBuzzerActive());
+        dto.setBridgeConnected(entity.getBridgeConnected());
+        dto.setTransportSource(entity.getTransportSource());
         dto.setCountdownSec(entity.getCountdownSec());
+        dto.setSensorTimestampMs(entity.getSensorTimestampMs());
         dto.setCreatedAt(entity.getCreatedAt());
         return dto;
     }
@@ -79,11 +104,47 @@ public class HardwareTelemetryDto {
     public Double getAccelMagnitude() { return accelMagnitude; }
     public void setAccelMagnitude(Double accelMagnitude) { this.accelMagnitude = accelMagnitude; }
 
+    public Double getGyroX() { return gyroX; }
+    public void setGyroX(Double gyroX) { this.gyroX = gyroX; }
+
+    public Double getGyroY() { return gyroY; }
+    public void setGyroY(Double gyroY) { this.gyroY = gyroY; }
+
+    public Double getGyroZ() { return gyroZ; }
+    public void setGyroZ(Double gyroZ) { this.gyroZ = gyroZ; }
+
+    public Double getGyroMagnitude() { return gyroMagnitude; }
+    public void setGyroMagnitude(Double gyroMagnitude) { this.gyroMagnitude = gyroMagnitude; }
+
+    public Integer getSensorFlags() { return sensorFlags; }
+    public void setSensorFlags(Integer sensorFlags) { this.sensorFlags = sensorFlags; }
+
+    public Boolean getMpu6050Available() { return mpu6050Available; }
+    public void setMpu6050Available(Boolean mpu6050Available) { this.mpu6050Available = mpu6050Available; }
+
+    public Boolean getMax30102Available() { return max30102Available; }
+    public void setMax30102Available(Boolean max30102Available) { this.max30102Available = max30102Available; }
+
+    public Boolean getFingerDetected() { return fingerDetected; }
+    public void setFingerDetected(Boolean fingerDetected) { this.fingerDetected = fingerDetected; }
+
+    public Boolean getBuzzerActive() { return buzzerActive; }
+    public void setBuzzerActive(Boolean buzzerActive) { this.buzzerActive = buzzerActive; }
+
+    public Boolean getBridgeConnected() { return bridgeConnected; }
+    public void setBridgeConnected(Boolean bridgeConnected) { this.bridgeConnected = bridgeConnected; }
+
+    public String getTransportSource() { return transportSource; }
+    public void setTransportSource(String transportSource) { this.transportSource = transportSource; }
+
     public Integer getCountdownSec() { return countdownSec; }
     public void setCountdownSec(Integer countdownSec) { this.countdownSec = countdownSec; }
 
     public Long getTimestampMillis() { return timestampMillis; }
     public void setTimestampMillis(Long timestampMillis) { this.timestampMillis = timestampMillis; }
+
+    public Long getSensorTimestampMs() { return sensorTimestampMs; }
+    public void setSensorTimestampMs(Long sensorTimestampMs) { this.sensorTimestampMs = sensorTimestampMs; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
