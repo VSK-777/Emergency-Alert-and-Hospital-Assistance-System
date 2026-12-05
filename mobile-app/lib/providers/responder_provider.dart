@@ -1,155 +1,286 @@
+import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/constants/vvit_constants.dart';
 import '../core/network/api_client.dart';
+import '../models/incident_model.dart';
 import '../models/responder_model.dart';
 import 'auth_provider.dart';
+import 'location_provider.dart';
+
+bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
 
 class ResponderState {
-  final bool isLoading;
-  final bool isOnCall;
+  final ResponderModel? myResponder;
+  final IncidentModel? activeAssignment;
+  final List<IncidentModel> nearbyEmergencies;
   final List<ResponderModel> nearbyResponders;
-  final ResponderModel? currentProfile;
-  final Map<String, dynamic>? pendingDispatchAlert;
-  final String? activeMissionId;
-  final String? statusMessage;
+  final bool isLoading;
+  final bool isUpdating;
   final String? errorMessage;
 
-  ResponderState({
-    this.isLoading = false,
-    this.isOnCall = true,
+  const ResponderState({
+    this.myResponder,
+    this.activeAssignment,
+    this.nearbyEmergencies = const [],
     this.nearbyResponders = const [],
-    this.currentProfile,
-    this.pendingDispatchAlert,
-    this.activeMissionId,
-    this.statusMessage,
+    this.isLoading = false,
+    this.isUpdating = false,
     this.errorMessage,
   });
 
+  bool get isAvailable => myResponder?.isAvailable ?? false;
+
   ResponderState copyWith({
-    bool? isLoading,
-    bool? isOnCall,
+    ResponderModel? myResponder,
+    IncidentModel? activeAssignment,
+    bool clearAssignment = false,
+    List<IncidentModel>? nearbyEmergencies,
     List<ResponderModel>? nearbyResponders,
-    ResponderModel? currentProfile,
-    Map<String, dynamic>? pendingDispatchAlert,
-    bool clearPendingAlert = false,
-    String? activeMissionId,
-    bool clearActiveMission = false,
-    String? statusMessage,
+    bool? isLoading,
+    bool? isUpdating,
     String? errorMessage,
   }) {
     return ResponderState(
-      isLoading: isLoading ?? this.isLoading,
-      isOnCall: isOnCall ?? this.isOnCall,
+      myResponder: myResponder ?? this.myResponder,
+      activeAssignment: clearAssignment
+          ? null
+          : (activeAssignment ?? this.activeAssignment),
+      nearbyEmergencies: nearbyEmergencies ?? this.nearbyEmergencies,
       nearbyResponders: nearbyResponders ?? this.nearbyResponders,
-      currentProfile: currentProfile ?? this.currentProfile,
-      pendingDispatchAlert: clearPendingAlert
-          ? null
-          : (pendingDispatchAlert ?? this.pendingDispatchAlert),
-      activeMissionId: clearActiveMission
-          ? null
-          : (activeMissionId ?? this.activeMissionId),
-      statusMessage: statusMessage ?? this.statusMessage,
+      isLoading: isLoading ?? this.isLoading,
+      isUpdating: isUpdating ?? this.isUpdating,
       errorMessage: errorMessage,
     );
   }
 }
 
 class ResponderNotifier extends StateNotifier<ResponderState> {
-  final ApiClient apiClient;
+  final ApiClient _apiClient;
+  final LocationState Function() _getLocation;
+  final bool Function() _canAccessResponderPortal;
 
-  ResponderNotifier({required this.apiClient})
-    : super(ResponderState(isLoading: true)) {
-    loadNearbyResponders(
-      VvitConstants.campusLatitude,
-      VvitConstants.campusLongitude,
-    );
-  }
-
-  Future<void> loadNearbyResponders(double lat, double lng) async {
-    state = state.copyWith(isLoading: true, errorMessage: null);
-    try {
-      final response = await apiClient.dio.get(
-        ApiEndpoints.respondersNearby(lat, lng),
-      );
-      if (response.statusCode == 200 && response.data is List) {
-        final list = (response.data as List)
-            .map((e) => ResponderModel.fromJson(e))
-            .toList();
-        state = state.copyWith(
-          nearbyResponders: list,
-          isLoading: false,
-          errorMessage: null,
-        );
-        return;
-      }
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: 'Unexpected response while loading responders.',
-      );
-    } catch (e) {
-      final msg = ApiClient.formatError(
-        e,
-        'Unable to load responders. Active internet connection required.',
-      );
-      state = state.copyWith(isLoading: false, errorMessage: msg);
+  ResponderNotifier(
+    this._apiClient,
+    this._getLocation,
+    this._canAccessResponderPortal,
+  ) : super(const ResponderState()) {
+    if (!_isFlutterTest && _canAccessResponderPortal()) {
+      loadResponderDashboard();
     }
   }
 
-  Future<bool> toggleAvailability(bool isAvailable) async {
-    final prev = state.isOnCall;
-    state = state.copyWith(isOnCall: isAvailable, errorMessage: null);
+  Future<void> loadResponderDashboard() async {
+    state = state.copyWith(isLoading: true, errorMessage: null);
+    final loc = _getLocation();
+    final double lat = loc.isGpsLive
+        ? loc.latitude
+        : VvitConstants.campusLatitude;
+    final double lng = loc.isGpsLive
+        ? loc.longitude
+        : VvitConstants.campusLongitude;
+
     try {
-      await apiClient.dio.put(
-        ApiEndpoints.responderAvailability,
-        queryParameters: {'isAvailable': isAvailable},
+      ResponderModel? me;
+      IncidentModel? active;
+
+      if (_canAccessResponderPortal()) {
+        final meResp = await _apiClient.dio.get(ApiEndpoints.respondersMe);
+        if (meResp.data is Map) {
+          final map = Map<String, dynamic>.from(meResp.data);
+          if (map['responder'] is Map) {
+            me = ResponderModel.fromJson(
+              Map<String, dynamic>.from(map['responder']),
+            );
+          }
+          if (map['activeAssignment'] is Map) {
+            active = IncidentModel.fromJson(
+              Map<String, dynamic>.from(map['activeAssignment']),
+            );
+          }
+        }
+      }
+
+      List<IncidentModel> emergencies = const [];
+      if (_canAccessResponderPortal()) {
+        final emResp = await _apiClient.dio.get(
+          ApiEndpoints.respondersNearbyEmergencies,
+        );
+        if (emResp.data is List) {
+          emergencies = (emResp.data as List)
+              .map(
+                (e) => IncidentModel.fromJson(Map<String, dynamic>.from(e)),
+              )
+              .toList();
+        }
+      }
+
+      List<ResponderModel> network = const [];
+      final respNet = await _apiClient.dio.get(
+        ApiEndpoints.responders,
+        queryParameters: {'latitude': lat, 'longitude': lng},
       );
-      return true;
+      if (respNet.data is List) {
+        network = (respNet.data as List)
+            .map((r) => ResponderModel.fromJson(Map<String, dynamic>.from(r)))
+            .toList();
+      }
+
+      state = ResponderState(
+        myResponder: me,
+        activeAssignment: active,
+        nearbyEmergencies: emergencies,
+        nearbyResponders: network,
+        isLoading: false,
+      );
     } catch (e) {
       state = state.copyWith(
-        isOnCall: prev,
-        errorMessage: 'Failed to update responder status online.',
+        isLoading: false,
+        errorMessage: ApiClient.formatError(e),
+      );
+    }
+  }
+
+  Future<bool> toggleAvailability(bool available) async {
+    state = state.copyWith(isUpdating: true, errorMessage: null);
+    final loc = _getLocation();
+    try {
+      final resp = await _apiClient.dio.put(
+        ApiEndpoints.responderAvailability,
+        queryParameters: {
+          'isAvailable': available,
+          if (loc.isGpsLive) 'latitude': loc.latitude,
+          if (loc.isGpsLive) 'longitude': loc.longitude,
+        },
+      );
+      if (resp.statusCode == 200 && resp.data is Map) {
+        final updated = ResponderModel.fromJson(
+          Map<String, dynamic>.from(resp.data),
+        );
+        state = state.copyWith(
+          myResponder: updated,
+          isUpdating: false,
+          errorMessage: null,
+        );
+        return true;
+      }
+      state = state.copyWith(isUpdating: false);
+      return false;
+    } catch (e) {
+      state = state.copyWith(
+        isUpdating: false,
+        errorMessage: ApiClient.formatError(e),
       );
       return false;
     }
   }
 
-  void triggerSimulatedDispatchAlert(Map<String, dynamic> incidentData) {
-    state = state.copyWith(
-      pendingDispatchAlert: incidentData,
-      statusMessage:
-          'New Emergency in your area (${incidentData['distance'] ?? 'nearby'})',
-    );
+  Future<bool> claimAssignment(String incidentId) async {
+    state = state.copyWith(isUpdating: true, errorMessage: null);
+    try {
+      final resp = await _apiClient.dio.post(
+        ApiEndpoints.responderClaim(incidentId),
+      );
+      if (resp.statusCode == 200 && resp.data is Map) {
+        final claimed = IncidentModel.fromJson(
+          Map<String, dynamic>.from(resp.data),
+        );
+        state = state.copyWith(
+          activeAssignment: claimed,
+          nearbyEmergencies: state.nearbyEmergencies
+              .where((i) => i.id != claimed.id)
+              .toList(),
+          isUpdating: false,
+          errorMessage: null,
+        );
+        return true;
+      }
+      state = state.copyWith(isUpdating: false);
+      return false;
+    } catch (e) {
+      state = state.copyWith(
+        isUpdating: false,
+        errorMessage: ApiClient.formatError(e),
+      );
+      return false;
+    }
   }
 
-  void acceptMission(String incidentId) {
-    state = state.copyWith(
-      clearPendingAlert: true,
-      activeMissionId: incidentId,
-      statusMessage: 'Mission Accepted! Navigating to emergency location...',
-    );
+  Future<bool> updateMissionStage(String incidentId, String stage) async {
+    state = state.copyWith(isUpdating: true, errorMessage: null);
+    try {
+      final resp = await _apiClient.dio.post(
+        ApiEndpoints.responderMissionStatus(incidentId),
+        data: {'status': stage},
+      );
+      if (resp.statusCode == 200 && resp.data is Map) {
+        final updated = IncidentModel.fromJson(
+          Map<String, dynamic>.from(resp.data),
+        );
+        final finished =
+            updated.status == 'RESOLVED' ||
+            updated.status == 'CANCELLED' ||
+            stage == 'UNABLE_TO_ASSIST';
+        state = state.copyWith(
+          activeAssignment: finished ? null : updated,
+          clearAssignment: finished,
+          isUpdating: false,
+          errorMessage: null,
+        );
+        await loadResponderDashboard();
+        return true;
+      }
+      state = state.copyWith(isUpdating: false);
+      return false;
+    } catch (e) {
+      state = state.copyWith(
+        isUpdating: false,
+        errorMessage: ApiClient.formatError(e),
+      );
+      return false;
+    }
   }
 
-  void declineMission() {
-    state = state.copyWith(
-      clearPendingAlert: true,
-      statusMessage:
-          'Dispatch request declined. Forwarded to next available volunteer.',
-    );
-  }
-
-  void completeMission() {
-    state = state.copyWith(
-      clearActiveMission: true,
-      statusMessage:
-          'Emergency assistance marked complete. Thank you for your service!',
-    );
+  Future<bool> declineAssignment(String incidentId, {String? reason}) async {
+    state = state.copyWith(isUpdating: true, errorMessage: null);
+    try {
+      final resp = await _apiClient.dio.post(
+        ApiEndpoints.responderDecline(incidentId),
+        data: {if (reason != null && reason.isNotEmpty) 'reason': reason},
+      );
+      if (resp.statusCode == 200) {
+        state = state.copyWith(
+          nearbyEmergencies: state.nearbyEmergencies
+              .where((i) => i.id != incidentId)
+              .toList(),
+          isUpdating: false,
+          errorMessage: null,
+        );
+        return true;
+      }
+      state = state.copyWith(isUpdating: false);
+      return false;
+    } catch (e) {
+      state = state.copyWith(
+        isUpdating: false,
+        errorMessage: ApiClient.formatError(e),
+      );
+      return false;
+    }
   }
 }
 
 final responderNotifierProvider =
     StateNotifierProvider<ResponderNotifier, ResponderState>((ref) {
-      ref.watch(authNotifierProvider.select((s) => s.isAuthenticated));
-      final apiClient = ref.watch(apiClientProvider);
-      return ResponderNotifier(apiClient: apiClient);
+      final client = ref.watch(apiClientProvider);
+      final authState = ref.watch(authNotifierProvider);
+      final canAccess =
+          authState.status == AuthStatus.authenticated &&
+          (authState.user?.role == 'RESPONDER' ||
+              authState.user?.role == 'ADMIN');
+      return ResponderNotifier(
+        client,
+        () => ref.read(locationNotifierProvider),
+        () => canAccess,
+      );
     });

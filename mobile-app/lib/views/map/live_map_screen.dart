@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_icons.dart';
-import '../../providers/ambulance_provider.dart';
-import '../../providers/emergency_provider.dart';
-import '../../providers/hospital_provider.dart';
-import '../../providers/responder_provider.dart';
+import '../../core/theme/app_theme.dart';
 import '../../models/ambulance_model.dart';
 import '../../models/hospital_model.dart';
 import '../../models/responder_model.dart';
+import '../../providers/ambulance_provider.dart';
+import '../../providers/connectivity_provider.dart';
+import '../../providers/hospital_provider.dart';
+import '../../providers/location_provider.dart';
+import '../../providers/responder_provider.dart';
+import '../../services/external_launcher_service.dart';
+import '../../widgets/saas_ui.dart';
 
 class LiveMapScreen extends ConsumerStatefulWidget {
   const LiveMapScreen({super.key});
@@ -20,422 +23,494 @@ class LiveMapScreen extends ConsumerStatefulWidget {
 }
 
 class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
-  late final MapController _mapController;
-
-  @override
-  void initState() {
-    super.initState();
-    _mapController = MapController();
-  }
+  final MapController _mapController = MapController();
+  double _currentZoom = 12.8;
+  bool _showHospitals = true;
+  bool _showAmbulances = true;
+  bool _showResponders = true;
 
   @override
   Widget build(BuildContext context) {
-    final emergencyState = ref.watch(emergencyNotifierProvider);
+    final c = context.appColors;
+    final health = ref.watch(backendHealthProvider);
+    final loc = ref.watch(locationNotifierProvider);
     final hospitalsAsync = ref.watch(hospitalsProvider);
     final ambState = ref.watch(ambulanceNotifierProvider);
     final respState = ref.watch(responderNotifierProvider);
 
-    final userLoc = LatLng(
-      emergencyState.currentLatitude,
-      emergencyState.currentLongitude,
-    );
+    final center = LatLng(loc.latitude, loc.longitude);
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: const [
-            Text(
-              'Live Emergency Resource Map',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            Text(
-              'Service: OpenStreetMap Live Tiles (Online Only)',
-              style: TextStyle(fontSize: 10, color: Colors.white70),
-            ),
-          ],
-        ),
+        title: const Text('Live Emergency Network Map'),
         actions: [
           IconButton(
-            tooltip: 'Re-center My Location',
-            icon: const Icon(Icons.my_location),
+            tooltip: 'Center GPS',
+            icon: const Icon(AppIcons.locationGps),
             onPressed: () {
-              _mapController.move(userLoc, 13.5);
+              ref.read(locationNotifierProvider.notifier).refreshLocation();
+              _mapController.move(
+                LatLng(loc.latitude, loc.longitude),
+                _currentZoom,
+              );
+            },
+          ),
+          IconButton(
+            tooltip: 'Refresh Live Fleet & Hospitals',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () {
+              ref.invalidate(hospitalsProvider);
+              ref.read(ambulanceNotifierProvider.notifier).loadAmbulances();
+              ref
+                  .read(responderNotifierProvider.notifier)
+                  .loadResponderDashboard();
             },
           ),
         ],
       ),
-      body: Stack(
-        children: [
-          FlutterMap(
-            mapController: _mapController,
-            options: MapOptions(
-              initialCenter: userLoc,
-              initialZoom: 13.0,
-              minZoom: 4.0,
-              maxZoom: 18.0,
-            ),
-            children: [
-              // OpenStreetMap Standard Raster Tile Layer
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'net.vvit.csp.emergency_assistance_app',
+      body: !health.hasInternet
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: SaaSErrorState(
+                  title: 'Online Map Tiles Unavailable',
+                  message:
+                      'OpenStreetMap live routing and hospital markers require an active internet connection.',
+                  onRetry: () =>
+                      ref.read(backendHealthProvider.notifier).checkHealth(),
+                ),
               ),
-              MarkerLayer(
-                markers: [
-                  // 1. User Current GPS Location
-                  Marker(
-                    point: userLoc,
-                    width: 50,
-                    height: 50,
-                    child: Column(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: AppTheme.emergencyRed,
-                            shape: BoxShape.circle,
+            )
+          : Stack(
+              children: [
+                FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: center,
+                    initialZoom: _currentZoom,
+                    onPositionChanged: (pos, _) {
+                      _currentZoom = pos.zoom;
+                    },
+                  ),
+                  children: [
+                    // Online-only OpenStreetMap raster tiles (no offline cache)
+                    TileLayer(
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName:
+                          'net.vvit.csp.emergency_assistance_app',
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        // User Live Position Pin
+                        Marker(
+                          point: center,
+                          width: 44,
+                          height: 44,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: c.danger,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2.5),
+                            ),
+                            child: const Icon(
+                              Icons.my_location_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.person_pin_circle,
-                            color: Colors.white,
-                            size: 22,
+                        ),
+
+                        // Verified Hospitals
+                        if (_showHospitals)
+                          ...?hospitalsAsync.valueOrNull?.map(
+                            (h) => Marker(
+                              point: LatLng(h.latitude, h.longitude),
+                              width: 130,
+                              height: 54,
+                              child: GestureDetector(
+                                onTap: () => _showHospitalSheet(
+                                  context,
+                                  h,
+                                  loc.isGpsLive ? loc.latitude : null,
+                                  loc.isGpsLive ? loc.longitude : null,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: c.navy,
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        h.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Icon(
+                                      AppIcons.hospital,
+                                      color: c.blue,
+                                      size: 24,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+
+                        // Ambulances
+                        if (_showAmbulances)
+                          ...ambState.ambulances.map(
+                            (amb) => Marker(
+                              point: LatLng(amb.latitude, amb.longitude),
+                              width: 100,
+                              height: 48,
+                              child: GestureDetector(
+                                onTap: () => _showAmbulanceSheet(context, amb),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: c.warning,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        amb.registrationNumber,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: c.navy,
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      AppIcons.ambulance,
+                                      color: c.warning,
+                                      size: 21,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+
+                        // Verified Responders
+                        if (_showResponders)
+                          ...respState.nearbyResponders.map(
+                            (resp) => Marker(
+                              point: LatLng(resp.latitude, resp.longitude),
+                              width: 110,
+                              height: 48,
+                              child: GestureDetector(
+                                onTap: () => _showResponderSheet(context, resp),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: c.success,
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        resp.fullName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 8.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      AppIcons.responder,
+                                      color: c.success,
+                                      size: 20,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+
+                // Top Interactive Layer Filter Pills
+                Positioned(
+                  top: 10,
+                  left: 12,
+                  right: 12,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _filterPill(
+                          context,
+                          label: 'Hospitals',
+                          icon: AppIcons.hospital,
+                          color: c.blue,
+                          selected: _showHospitals,
+                          onTap: () =>
+                              setState(() => _showHospitals = !_showHospitals),
+                        ),
+                        const SizedBox(width: 8),
+                        _filterPill(
+                          context,
+                          label: 'Ambulances',
+                          icon: AppIcons.ambulance,
+                          color: c.warning,
+                          selected: _showAmbulances,
+                          onTap: () => setState(
+                            () => _showAmbulances = !_showAmbulances,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _filterPill(
+                          context,
+                          label: 'Responders',
+                          icon: AppIcons.responder,
+                          color: c.success,
+                          selected: _showResponders,
+                          onTap: () => setState(
+                            () => _showResponders = !_showResponders,
                           ),
                         ),
                       ],
                     ),
                   ),
+                ),
 
-                  // 2. Hospital Markers
-                  ...hospitalsAsync.maybeWhen(
-                    data: (hospitals) => hospitals.map(
-                      (h) => Marker(
-                        point: LatLng(h.latitude, h.longitude),
-                        width: 130,
-                        height: 55,
-                        child: GestureDetector(
-                          onTap: () => _showHospitalSheet(context, h),
-                          child: Column(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.trustBlue,
-                                  borderRadius: BorderRadius.circular(4),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Colors.black26,
-                                      blurRadius: 3,
-                                    ),
-                                  ],
-                                ),
-                                child: Text(
-                                  h.name,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 8,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const Icon(
-                                Icons.local_hospital,
-                                color: AppTheme.trustBlue,
-                                size: 22,
-                              ),
-                            ],
+                // Right Zoom Controls
+                Positioned(
+                  right: 12,
+                  bottom: 48,
+                  child: Column(
+                    children: [
+                      FloatingActionButton.small(
+                        heroTag: 'map_zoom_in',
+                        backgroundColor: c.surface,
+                        foregroundColor: c.textPrimary,
+                        onPressed: () {
+                          _currentZoom = (_currentZoom + 1).clamp(4.0, 18.0);
+                          _mapController.move(
+                            _mapController.camera.center,
+                            _currentZoom,
+                          );
+                        },
+                        child: const Icon(Icons.add_rounded),
+                      ),
+                      const SizedBox(height: 8),
+                      FloatingActionButton.small(
+                        heroTag: 'map_zoom_out',
+                        backgroundColor: c.surface,
+                        foregroundColor: c.textPrimary,
+                        onPressed: () {
+                          _currentZoom = (_currentZoom - 1).clamp(4.0, 18.0);
+                          _mapController.move(
+                            _mapController.camera.center,
+                            _currentZoom,
+                          );
+                        },
+                        child: const Icon(Icons.remove_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Bottom OpenStreetMap Attribution Strip
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.surface.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: c.border),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'OpenStreetMap · Online Live Tiles',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary,
                           ),
                         ),
-                      ),
-                    ),
-                    orElse: () => [],
-                  ),
-
-                  // 3. Ambulance Fleet Markers
-                  ...ambState.ambulances.map(
-                    (amb) => Marker(
-                      point: LatLng(amb.latitude, amb.longitude),
-                      width: 120,
-                      height: 55,
-                      child: GestureDetector(
-                        onTap: () => _showAmbulanceSheet(context, amb),
-                        child: Column(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.deepOrange,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                amb.registrationNumber,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 8,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            const Icon(
-                              Icons.airport_shuttle,
-                              color: Colors.deepOrange,
-                              size: 22,
-                            ),
-                          ],
+                        Text(
+                          '© OpenStreetMap contributors',
+                          style: TextStyle(fontSize: 9.5, color: c.textSecondary),
                         ),
-                      ),
+                      ],
                     ),
                   ),
+                ),
+              ],
+            ),
+    );
+  }
 
-                  // 4. Community Responder Markers
-                  ...respState.nearbyResponders.map(
-                    (resp) => Marker(
-                      point: LatLng(resp.latitude, resp.longitude),
-                      width: 110,
-                      height: 50,
-                      child: GestureDetector(
-                        onTap: () => _showResponderSheet(context, resp),
-                        child: Column(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.green.shade800,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                resp.fullName,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 8,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                maxLines: 1,
-                              ),
-                            ),
-                            const Icon(
-                              AppIcons.responder,
-                              color: Colors.green,
-                              size: 20,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+  Widget _filterPill(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    required Color color,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final c = context.appColors;
+    return Material(
+      color: selected ? color : c.surface.withValues(alpha: 0.94),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: selected ? color : c.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 14,
+                color: selected ? Colors.white : color,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : c.textPrimary,
+                ),
               ),
             ],
           ),
-
-          // Map Legend / GPS Status Banner
-          Positioned(
-            top: 10,
-            left: 10,
-            right: 10,
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.94),
-                borderRadius: BorderRadius.circular(8),
-                boxShadow: const [
-                  BoxShadow(color: Colors.black12, blurRadius: 4),
-                ],
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.person_pin_circle,
-                        size: 14,
-                        color: AppTheme.emergencyRed,
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        'You',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.local_hospital,
-                        size: 14,
-                        color: AppTheme.trustBlue,
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        'Hospitals',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.airport_shuttle,
-                        size: 14,
-                        color: Colors.deepOrange,
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        'Ambulances',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      Icon(
-                        AppIcons.responder,
-                        size: 14,
-                        color: Colors.green,
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        'Responders',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Bottom OpenStreetMap Attribution Banner
-          Positioned(
-            bottom: 6,
-            left: 8,
-            right: 8,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.88),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.grey.shade300),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: const [
-                  Text(
-                    'Map: OpenStreetMap (https://www.openstreetmap.org)',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black87,
-                    ),
-                  ),
-                  Text(
-                    '© OpenStreetMap contributors',
-                    style: TextStyle(fontSize: 8, color: Colors.grey),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  void _showHospitalSheet(BuildContext context, HospitalModel h) {
+  void _showHospitalSheet(
+    BuildContext context,
+    HospitalModel h,
+    double? originLat,
+    double? originLng,
+  ) {
+    final c = context.appColors;
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(16),
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(18),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               h.name,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.trustBlue,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
               ),
             ),
+            const SizedBox(height: 4),
             Text(
               h.address,
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 12.5, color: c.textSecondary),
             ),
-            const Divider(),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
               children: [
-                Text(
-                  'Trauma Beds: ${h.emergencyCapacity}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
+                StatusBadge(
+                  label: 'ICU Beds: ${h.availableIcus}',
+                  tone: h.availableIcus > 0
+                      ? StatusBadgeTone.success
+                      : StatusBadgeTone.danger,
                 ),
-                Text(
-                  'ICU Beds: ${h.availableIcus}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.red,
-                  ),
+                StatusBadge(
+                  label: 'ER Beds: ${h.emergencyCapacity}',
+                  tone: StatusBadgeTone.info,
                 ),
-                Text(
-                  'Ambulances: ${h.availableAmbulances}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.teal,
-                  ),
+                StatusBadge(
+                  label: 'Ambulances: ${h.availableAmbulances}',
+                  tone: StatusBadgeTone.warning,
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
-                  child: ElevatedButton.icon(
-                    icon: const Icon(Icons.call),
-                    label: Text('Call ER Desk: ${h.phoneNumber}'),
+                  child: OutlinedButton.icon(
+                    onPressed: h.phoneNumber.isEmpty
+                        ? null
+                        : () {
+                            Navigator.pop(ctx);
+                            ExternalLauncherService.dialPhone(h.phoneNumber);
+                          },
+                    icon: const Icon(Icons.phone_outlined, size: 17),
+                    label: const Text('Call ER Desk'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Dialing ${h.name} ER desk...')),
+                      ExternalLauncherService.openOpenStreetMapDirections(
+                        targetLat: h.latitude,
+                        targetLng: h.longitude,
+                        originLat: originLat,
+                        originLng: originLng,
                       );
                     },
+                    icon: const Icon(Icons.directions_outlined, size: 17),
+                    label: const Text('Directions'),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'OpenStreetMap Link: https://www.openstreetmap.org/?mlat=${h.latitude}&mlon=${h.longitude}#map=16/${h.latitude}/${h.longitude}',
-              style: const TextStyle(fontSize: 9, color: Colors.blueGrey),
             ),
           ],
         ),
@@ -444,56 +519,49 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   }
 
   void _showAmbulanceSheet(BuildContext context, AmbulanceModel amb) {
+    final c = context.appColors;
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(16),
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(18),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               'Ambulance ${amb.registrationNumber} (${amb.type})',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.deepOrange,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
               ),
             ),
+            const SizedBox(height: 4),
             Text(
-              'Status: ${amb.status} • Stationed: ${amb.hospitalName ?? 'Unassigned Base'}',
-              style: const TextStyle(fontSize: 12),
+              'Status: ${amb.status} · Station: ${amb.hospitalName ?? 'Network Base'}',
+              style: TextStyle(fontSize: 12.5, color: c.textSecondary),
             ),
             Text(
-              'Driver: ${amb.driverName} • ETA: ${amb.etaMinutes} mins',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              'Driver: ${amb.driverName} · ETA: ${amb.etaMinutes} mins',
+              style: TextStyle(fontSize: 12.5, color: c.textSecondary),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.deepOrange,
-                    ),
-                    icon: const Icon(Icons.phone),
-                    label: Text('Call Driver (${amb.driverPhone})'),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Calling Driver ${amb.driverName}...'),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'OpenStreetMap Location: https://www.openstreetmap.org/?mlat=${amb.latitude}&mlon=${amb.longitude}#map=16/${amb.latitude}/${amb.longitude}',
-              style: const TextStyle(fontSize: 9, color: Colors.blueGrey),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: amb.driverPhone.isEmpty
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        ExternalLauncherService.dialPhone(amb.driverPhone);
+                      },
+                icon: const Icon(Icons.phone_outlined, size: 17),
+                label: Text('Call Driver (${amb.driverPhone})'),
+              ),
             ),
           ],
         ),
@@ -502,58 +570,54 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   }
 
   void _showResponderSheet(BuildContext context, ResponderModel resp) {
+    final c = context.appColors;
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(16),
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(18),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               resp.fullName,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.green,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
               ),
             ),
+            const SizedBox(height: 4),
             Text(
-              '${resp.organization} • ${resp.verificationStatus}',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              '${resp.organization} · ${resp.verificationStatus}',
+              style: TextStyle(fontSize: 12.5, color: c.textSecondary),
             ),
-            Text(
-              'Skills: ${resp.skills.join(", ")}',
-              style: const TextStyle(fontSize: 11),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.green.shade800,
-                    ),
-                    icon: const Icon(Icons.chat),
-                    label: Text('Contact Responder (${resp.phoneNumber})'),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Contacting responder ${resp.fullName}...',
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+            if (resp.skills.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Skills: ${resp.skills.join(', ')}',
+                  style: TextStyle(fontSize: 12, color: c.textPrimary),
                 ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'OpenStreetMap Location: https://www.openstreetmap.org/?mlat=${resp.latitude}&mlon=${resp.longitude}#map=16/${resp.latitude}/${resp.longitude}',
-              style: const TextStyle(fontSize: 9, color: Colors.blueGrey),
+              ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: c.success),
+                onPressed: resp.phoneNumber.isEmpty
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        ExternalLauncherService.dialPhone(resp.phoneNumber);
+                      },
+                icon: const Icon(Icons.phone_outlined, size: 17),
+                label: Text('Call Responder (${resp.phoneNumber})'),
+              ),
             ),
           ],
         ),

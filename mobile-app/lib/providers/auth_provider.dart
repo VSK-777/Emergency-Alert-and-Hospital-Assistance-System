@@ -1,43 +1,42 @@
-import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
 import '../core/storage/local_store.dart';
 import '../models/user_model.dart';
-import 'connectivity_provider.dart';
+
+bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
 
 final localStoreProvider = Provider<LocalStore>((ref) => LocalStore());
 
 final apiClientProvider = Provider<ApiClient>((ref) {
-  final localStore = ref.watch(localStoreProvider);
-  return ApiClient(localStore: localStore);
+  final store = ref.watch(localStoreProvider);
+  return ApiClient(localStore: store);
 });
 
+enum AuthStatus { initial, authenticated, unauthenticated, loading }
+
 class AuthState {
-  final bool isLoading;
-  final bool isAuthenticated;
+  final AuthStatus status;
   final UserModel? user;
   final String? errorMessage;
 
-  AuthState({
-    this.isLoading = false,
-    this.isAuthenticated = false,
+  const AuthState({
+    this.status = AuthStatus.initial,
     this.user,
     this.errorMessage,
   });
 
+  bool get isAuthenticated => status == AuthStatus.authenticated;
+
   AuthState copyWith({
-    bool? isLoading,
-    bool? isAuthenticated,
+    AuthStatus? status,
     UserModel? user,
     String? errorMessage,
   }) {
     return AuthState(
-      isLoading: isLoading ?? this.isLoading,
-      isAuthenticated: isAuthenticated ?? this.isAuthenticated,
+      status: status ?? this.status,
       user: user ?? this.user,
       errorMessage: errorMessage,
     );
@@ -45,213 +44,215 @@ class AuthState {
 }
 
 class AuthNotifier extends StateNotifier<AuthState> {
-  final ApiClient apiClient;
-  final LocalStore localStore;
+  final ApiClient _apiClient;
+  final LocalStore _localStore;
 
-  AuthNotifier({required this.apiClient, required this.localStore})
-    : super(AuthState(isLoading: true)) {
-    bool inTest = false;
-    if (!kIsWeb) {
-      try {
-        inTest = Platform.environment.containsKey('FLUTTER_TEST');
-      } catch (_) {}
-    }
-    if (!inTest) {
-      unawaited(apiClient.warmUpBackend());
-    }
-    checkInitialAuth();
-  }
-
-  void clearError() {
-    if (state.errorMessage != null) {
-      state = state.copyWith(errorMessage: null);
+  AuthNotifier(this._apiClient, this._localStore) : super(const AuthState()) {
+    if (!_isFlutterTest) {
+      checkInitialAuth();
+    } else {
+      state = const AuthState(status: AuthStatus.unauthenticated);
     }
   }
 
-  String _formatDioError(Object e, String fallback) {
-    return ApiClient.formatError(e, fallback);
-  }
-
+  /// Strictly online session validation against Spring Boot `/auth/me`.
   Future<void> checkInitialAuth() async {
-    final token = await localStore.getToken();
+    _apiClient.warmUpBackend();
+
+    final token = await _localStore.getToken();
     if (token == null || token.isEmpty) {
-      state = AuthState(isAuthenticated: false, isLoading: false);
+      state = const AuthState(status: AuthStatus.unauthenticated);
       return;
     }
 
-    final online = await isDeviceOnline();
-    if (!online) {
-      state = AuthState(
-        isAuthenticated: false,
-        isLoading: false,
-        errorMessage: 'Internet connection required to verify your session.',
-      );
-      return;
-    }
-
+    state = state.copyWith(status: AuthStatus.loading, errorMessage: null);
     try {
-      final response = await apiClient.dio.get(ApiEndpoints.authMe);
-      if (response.statusCode == 200 && response.data is Map) {
-        final user = UserModel.fromJson(
-          Map<String, dynamic>.from(response.data as Map),
-        );
-        await localStore.saveUserProfile(user.toJson());
-        state = AuthState(isAuthenticated: true, user: user, isLoading: false);
+      final resp = await _apiClient.dio.get(ApiEndpoints.authMe);
+      if (resp.statusCode == 200 && resp.data is Map) {
+        final user = UserModel.fromJson(Map<String, dynamic>.from(resp.data));
+        state = AuthState(status: AuthStatus.authenticated, user: user);
         return;
       }
-    } catch (e) {
-      if (e is DioException && e.response?.statusCode == 401) {
-        await localStore.clearToken();
+      await _localStore.clearToken();
+      state = const AuthState(status: AuthStatus.unauthenticated);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 || e.response?.statusCode == 403) {
+        await _localStore.clearToken();
+        state = const AuthState(
+          status: AuthStatus.unauthenticated,
+          errorMessage: 'Session expired. Please sign in again.',
+        );
+      } else {
+        // Keep secure token so user can tap retry without losing session,
+        // while requiring explicit server confirmation before entering portal.
+        state = AuthState(
+          status: AuthStatus.unauthenticated,
+          errorMessage: ApiClient.formatError(e),
+        );
       }
+    } catch (e) {
+      state = AuthState(
+        status: AuthStatus.unauthenticated,
+        errorMessage: ApiClient.formatError(e),
+      );
     }
-
-    state = AuthState(
-      isAuthenticated: false,
-      isLoading: false,
-      errorMessage: 'Session expired or server unreachable. Please sign in online.',
-    );
   }
 
   Future<bool> login(String email, String password) async {
-    if (!await isDeviceOnline()) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: 'Active internet connection required to sign in.',
-      );
-      return false;
-    }
-
-    state = state.copyWith(isLoading: true, errorMessage: null);
+    state = state.copyWith(status: AuthStatus.loading, errorMessage: null);
     try {
-      final response = await apiClient.dio.post(
+      final resp = await _apiClient.dio.post(
         ApiEndpoints.authLogin,
         data: {'email': email.trim(), 'password': password},
       );
 
-      if (response.statusCode == 200 && response.data is Map) {
-        final data = Map<String, dynamic>.from(response.data as Map);
-        final token = data['token']?.toString() ?? '';
-        var user = UserModel(
-          id: (data['id'] as num?)?.toInt() ?? 0,
-          email: data['email']?.toString() ?? email.trim(),
-          fullName: data['fullName']?.toString() ?? '',
-          phoneNumber: data['phoneNumber']?.toString() ?? '',
-          role: data['role']?.toString() ?? 'CITIZEN',
-          bloodGroup: data['bloodGroup']?.toString(),
-          allergies: data['allergies']?.toString(),
-          medicalConditions: data['medicalConditions']?.toString(),
-        );
+      final data = resp.data;
+      if (data is Map && (data['accessToken'] != null || data['token'] != null)) {
+        final token = (data['accessToken'] ?? data['token']).toString();
+        await _localStore.saveToken(token);
 
-        await localStore.saveToken(token);
-        try {
-          final meResp = await apiClient.dio.get(ApiEndpoints.authMe);
-          if (meResp.statusCode == 200 && meResp.data is Map) {
-            user = UserModel.fromJson(
-              Map<String, dynamic>.from(meResp.data as Map),
-            );
-          }
-        } catch (_) {}
+        UserModel user;
+        if (data['user'] is Map) {
+          user = UserModel.fromJson(Map<String, dynamic>.from(data['user']));
+        } else {
+          final meResp = await _apiClient.dio.get(ApiEndpoints.authMe);
+          user = UserModel.fromJson(Map<String, dynamic>.from(meResp.data));
+        }
 
-        await localStore.saveUserProfile(user.toJson());
-        state = AuthState(isAuthenticated: true, user: user, isLoading: false);
+        state = AuthState(status: AuthStatus.authenticated, user: user);
         return true;
       }
-    } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: _formatDioError(
-          e,
-          'Login failed. Please check credentials and internet connectivity.',
-        ),
+      state = const AuthState(
+        status: AuthStatus.unauthenticated,
+        errorMessage: 'Invalid response received from authentication server.',
       );
-    }
-    return false;
-  }
-
-  Future<bool> register(Map<String, dynamic> regData) async {
-    if (!await isDeviceOnline()) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: 'Active internet connection required to register.',
+      return false;
+    } catch (e) {
+      state = AuthState(
+        status: AuthStatus.unauthenticated,
+        errorMessage: ApiClient.formatError(e),
       );
       return false;
     }
-
-    state = state.copyWith(isLoading: true, errorMessage: null);
-    try {
-      final response = await apiClient.dio.post(
-        ApiEndpoints.authRegister,
-        data: regData,
-      );
-
-      if (response.statusCode == 201 && response.data is Map) {
-        final data = Map<String, dynamic>.from(response.data as Map);
-        final token = data['token']?.toString() ?? '';
-        final user = UserModel(
-          id: (data['id'] as num?)?.toInt() ?? 0,
-          email: data['email']?.toString() ?? regData['email']?.toString() ?? '',
-          fullName: data['fullName']?.toString() ?? regData['fullName']?.toString() ?? '',
-          phoneNumber: data['phoneNumber']?.toString() ?? regData['phoneNumber']?.toString() ?? '',
-          role: data['role']?.toString() ?? 'CITIZEN',
-          bloodGroup: regData['bloodGroup']?.toString(),
-          allergies: regData['allergies']?.toString(),
-          medicalConditions: regData['medicalConditions']?.toString(),
-          organization: regData['organization']?.toString(),
-        );
-
-        await localStore.saveToken(token);
-        await localStore.saveUserProfile(user.toJson());
-
-        state = AuthState(isAuthenticated: true, user: user, isLoading: false);
-        return true;
-      }
-    } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: _formatDioError(e, 'Registration failed. Please try again.'),
-      );
-    }
-    return false;
   }
 
-  Future<bool> updateProfile(UserModel updatedUser) async {
+  Future<bool> register({
+    required String fullName,
+    required String email,
+    required String phoneNumber,
+    required String password,
+    required String role,
+    String? bloodGroup,
+    String? allergies,
+    String? medicalConditions,
+    String? organization,
+    String? hospitalName,
+  }) async {
+    state = state.copyWith(status: AuthStatus.loading, errorMessage: null);
     try {
-      final response = await apiClient.dio.put(
-        ApiEndpoints.usersProfile,
-        data: {
-          'fullName': updatedUser.fullName,
-          'phoneNumber': updatedUser.phoneNumber,
-          'bloodGroup': updatedUser.bloodGroup,
-          'allergies': updatedUser.allergies,
-          'medicalConditions': updatedUser.medicalConditions,
-        },
+      final payload = <String, dynamic>{
+        'fullName': fullName.trim(),
+        'email': email.trim(),
+        'phoneNumber': phoneNumber.trim(),
+        'password': password,
+        'role': role,
+        if (bloodGroup != null && bloodGroup.trim().isNotEmpty)
+          'bloodGroup': bloodGroup.trim(),
+        if (allergies != null && allergies.trim().isNotEmpty)
+          'allergies': allergies.trim(),
+        if (medicalConditions != null && medicalConditions.trim().isNotEmpty)
+          'medicalConditions': medicalConditions.trim(),
+        if (organization != null && organization.trim().isNotEmpty)
+          'organization': organization.trim(),
+        if (hospitalName != null && hospitalName.trim().isNotEmpty)
+          'hospitalName': hospitalName.trim(),
+      };
+
+      final resp = await _apiClient.dio.post(
+        ApiEndpoints.authRegister,
+        data: payload,
       );
-      if (response.statusCode == 200) {
-        final saved = response.data is Map
-            ? UserModel.fromJson(Map<String, dynamic>.from(response.data as Map))
-            : updatedUser;
-        await localStore.saveUserProfile(saved.toJson());
-        state = state.copyWith(user: saved);
+
+      final data = resp.data;
+      if (data is Map && (data['accessToken'] != null || data['token'] != null)) {
+        final token = (data['accessToken'] ?? data['token']).toString();
+        await _localStore.saveToken(token);
+
+        final UserModel user;
+        if (data['user'] is Map) {
+          user = UserModel.fromJson(Map<String, dynamic>.from(data['user']));
+        } else {
+          final meResp = await _apiClient.dio.get(ApiEndpoints.authMe);
+          user = UserModel.fromJson(Map<String, dynamic>.from(meResp.data));
+        }
+
+        state = AuthState(status: AuthStatus.authenticated, user: user);
         return true;
       }
-    } catch (e) {
-      state = state.copyWith(
-        errorMessage: _formatDioError(e, 'Failed to save profile online.'),
+
+      state = const AuthState(
+        status: AuthStatus.unauthenticated,
+        errorMessage: 'Registration completed, please sign in with your account.',
       );
+      return false;
+    } catch (e) {
+      state = AuthState(
+        status: AuthStatus.unauthenticated,
+        errorMessage: ApiClient.formatError(e),
+      );
+      return false;
     }
-    return false;
+  }
+
+  Future<bool> updateProfile({
+    String? fullName,
+    String? phoneNumber,
+    String? bloodGroup,
+    String? allergies,
+    String? medicalConditions,
+    String? emergencyContactName,
+    String? emergencyContactPhone,
+  }) async {
+    try {
+      final resp = await _apiClient.dio.put(
+        ApiEndpoints.usersProfile,
+        data: {
+          if (fullName != null) 'fullName': fullName.trim(),
+          if (phoneNumber != null) 'phoneNumber': phoneNumber.trim(),
+          if (bloodGroup != null) 'bloodGroup': bloodGroup.trim(),
+          if (allergies != null) 'allergies': allergies.trim(),
+          if (medicalConditions != null)
+            'medicalConditions': medicalConditions.trim(),
+          if (emergencyContactName != null)
+            'emergencyContactName': emergencyContactName.trim(),
+          if (emergencyContactPhone != null)
+            'emergencyContactPhone': emergencyContactPhone.trim(),
+        },
+      );
+      if (resp.statusCode == 200 && resp.data is Map) {
+        final updatedUser = UserModel.fromJson(
+          Map<String, dynamic>.from(resp.data),
+        );
+        state = state.copyWith(user: updatedUser, errorMessage: null);
+        return true;
+      }
+      return false;
+    } catch (e) {
+      state = state.copyWith(errorMessage: ApiClient.formatError(e));
+      return false;
+    }
   }
 
   Future<void> logout() async {
-    await localStore.clearToken();
-    state = AuthState(isAuthenticated: false, user: null);
+    await _localStore.clearAll();
+    state = const AuthState(status: AuthStatus.unauthenticated);
   }
 }
 
 final authNotifierProvider = StateNotifierProvider<AuthNotifier, AuthState>((
   ref,
 ) {
-  final apiClient = ref.watch(apiClientProvider);
-  final localStore = ref.watch(localStoreProvider);
-  return AuthNotifier(apiClient: apiClient, localStore: localStore);
+  final client = ref.watch(apiClientProvider);
+  final store = ref.watch(localStoreProvider);
+  return AuthNotifier(client, store);
 });

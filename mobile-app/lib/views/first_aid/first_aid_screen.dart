@@ -20,7 +20,7 @@ class FirstAidScreen extends ConsumerWidget {
           // Verification notice & search
           Container(
             padding: const EdgeInsets.all(12),
-            color: Colors.white,
+            color: context.appColors.surface,
             child: Column(
               children: [
                 Row(
@@ -37,7 +37,7 @@ class FirstAidScreen extends ConsumerWidget {
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: Colors.green.shade900,
+                          color: context.appColors.success,
                         ),
                       ),
                     ),

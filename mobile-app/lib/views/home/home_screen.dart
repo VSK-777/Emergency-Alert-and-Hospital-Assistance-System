@@ -1,879 +1,745 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/connectivity_provider.dart';
 import '../../providers/emergency_provider.dart';
-import '../../providers/notification_provider.dart';
 import '../../providers/hardware_triage_provider.dart';
-import '../../models/incident_model.dart';
+import '../../providers/hospital_provider.dart';
+import '../../providers/location_provider.dart';
+import '../../providers/notification_provider.dart';
+import '../../providers/theme_provider.dart';
+import '../../services/external_launcher_service.dart';
+import '../../widgets/saas_ui.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
-  static const List<Map<String, dynamic>> _categories = [
-    {
-      'id': 'ROAD_ACCIDENT',
-      'label': 'Road Accident',
-      'icon': AppIcons.accidentDetection,
-    },
-    {
-      'id': 'CARDIAC_ARREST',
-      'label': 'Cardiac Arrest',
-      'icon': AppIcons.heartPulse,
-    },
-    {
-      'id': 'FALL',
-      'label': 'Fall Impact',
-      'icon': AppIcons.fallImpact,
-    },
-    {
-      'id': 'SEVERE_BLEEDING',
-      'label': 'Severe Bleeding',
-      'icon': Icons.water_drop_outlined,
-    },
-    {
-      'id': 'FIRE',
-      'label': 'Fire Hazard',
-      'icon': Icons.local_fire_department_outlined,
-    },
-    {
-      'id': 'MEDICAL_EMERGENCY',
-      'label': 'Medical Emergency',
-      'icon': AppIcons.firstAid,
-    },
-    {'id': 'CHOKING', 'label': 'Choking', 'icon': Icons.air_outlined},
-    {
-      'id': 'OTHER',
-      'label': 'Other Crisis',
-      'icon': AppIcons.warning,
-    },
+  @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  String _selectedCategory = 'MEDICAL_EMERGENCY';
+
+  static const _categories = [
+    ('MEDICAL_EMERGENCY', 'Medical'),
+    ('ROAD_ACCIDENT', 'Accident'),
+    ('CARDIAC_ARREST', 'Cardiac'),
+    ('SEVERE_BLEEDING', 'Bleeding'),
   ];
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authNotifierProvider);
-    final isOnlineAsync = ref.watch(connectivityStreamProvider);
-    final emergencyState = ref.watch(emergencyNotifierProvider);
-    final watchState = ref.watch(watchNotifierProvider);
-    final notifState = ref.watch(notificationNotifierProvider);
+  Future<void> _refreshAll() async {
+    await Future.wait([
+      ref.read(backendHealthProvider.notifier).checkHealth(),
+      ref.read(locationNotifierProvider.notifier).refreshLocation(),
+      ref.read(emergencyNotifierProvider.notifier).refreshIncidents(),
+      ref.read(hardwareTriageNotifierProvider.notifier).loadRegisteredDevices(),
+    ]);
+    ref.invalidate(hospitalsProvider);
+  }
 
-    final isOnline = isOnlineAsync.value ?? true;
-    final user = authState.user;
-
-    // Listen to countdown state: if countdown activates, navigate to SOS screen
-    ref.listen<EmergencyState>(emergencyNotifierProvider, (previous, next) {
-      if (next.isCountdownActive && !(previous?.isCountdownActive ?? false)) {
-        context.push('/sos');
-      }
-      if (next.incomingSmartwatchAlert != null &&
-          next.incomingSmartwatchAlert?.id !=
-              previous?.incomingSmartwatchAlert?.id) {
-        _showIncomingWatchAlertDialog(
-          context,
-          ref,
-          next.incomingSmartwatchAlert!,
+  void _triggerSos() {
+    ref
+        .read(emergencyNotifierProvider.notifier)
+        .startEmergencyCountdown(
+          source: 'MOBILE_SOS',
+          category: _selectedCategory,
+          reason: 'Mobile SOS triggered by user ($_selectedCategory)',
+          seconds: 5,
         );
-      }
-    });
+    context.push('/sos');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.appColors;
+    final user = ref.watch(authNotifierProvider).user;
+    final health = ref.watch(backendHealthProvider);
+    final loc = ref.watch(locationNotifierProvider);
+    final emergency = ref.watch(emergencyNotifierProvider);
+    final hardware = ref.watch(hardwareTriageNotifierProvider);
+    final hospitalsAsync = ref.watch(hospitalsProvider);
+    final unread = ref.watch(notificationNotifierProvider).unreadCount;
+    final isDark = context.isDarkMode;
 
     return Scaffold(
       appBar: AppBar(
-        leading: Padding(
-          padding: const EdgeInsets.only(left: 12),
-          child: Center(
-            child: AppIcons.brandLogo(size: 32, withGlow: true),
-          ),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Emergency Assistance',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            Text(
-              user != null
-                  ? '${user.fullName} • ${user.role}'
-                  : 'VVIT CSP • Batch 8',
-              style: const TextStyle(fontSize: 11, color: Colors.white70),
-            ),
-          ],
-        ),
+        titleSpacing: 16,
+        title: const VitalGuardBrandLockup(iconSize: 34, compact: true),
         actions: [
-          // Notification Bell with Unread Badge
-          IconButton(
-            tooltip: 'Notifications',
-            icon: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                const Icon(Icons.notifications_outlined),
-                if (notifState.unreadCount > 0)
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: const BoxDecoration(
-                        color: Colors.amber,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Text(
-                        '${notifState.unreadCount}',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.black87,
-                        ),
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Notifications',
+                icon: const Icon(AppIcons.notifications, size: 22),
+                onPressed: () => context.push('/notifications'),
+              ),
+              if (unread > 0)
+                Positioned(
+                  right: 9,
+                  top: 9,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: c.danger,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      unread > 9 ? '9+' : '$unread',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
-              ],
+                ),
+            ],
+          ),
+          IconButton(
+            tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+            icon: Icon(
+              isDark ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
+              size: 21,
             ),
-            onPressed: () => context.push('/notifications'),
+            onPressed: () =>
+                ref.read(themeModeProvider.notifier).toggleLightDark(context),
           ),
-          IconButton(
-            tooltip: 'Refresh Live Grid',
-            icon: emergencyState.isSyncing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                    ),
-                  )
-                : const Icon(Icons.refresh),
-            onPressed: () => ref
-                .read(emergencyNotifierProvider.notifier)
-                .refreshIncidents(),
-          ),
-          IconButton(
-            tooltip: 'Profile & Medical Record',
-            icon: const Icon(Icons.account_circle_outlined),
-            onPressed: () => context.push('/profile'),
+          Padding(
+            padding: const EdgeInsets.only(right: 12, left: 2),
+            child: InkWell(
+              onTap: () => context.push('/profile'),
+              borderRadius: BorderRadius.circular(20),
+              child: CircleAvatar(
+                radius: 16,
+                backgroundColor: c.blue.withValues(alpha: 0.14),
+                child: Text(
+                  (user?.fullName.isNotEmpty == true ? user!.fullName[0] : 'U')
+                      .toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: c.blue,
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // 1. Connectivity Status Banner (Online-Only Mode)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: isOnline
-                  ? AppTheme.verifiedGreen.withOpacity(0.12)
-                  : AppTheme.emergencyRed.withOpacity(0.14),
-              child: Row(
-                children: [
-                  Icon(
-                    isOnline ? Icons.wifi : Icons.wifi_off,
-                    size: 18,
-                    color: isOnline
-                        ? AppTheme.verifiedGreen
-                        : AppTheme.emergencyRed,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isOnline
-                          ? 'Online Mode • Connected to Live Emergency Grid'
-                          : 'No Internet Connection • Active internet required for SOS & Live Data',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: isOnline
-                            ? AppTheme.verifiedGreen
-                            : AppTheme.emergencyRed,
+      body: RefreshIndicator(
+        onRefresh: _refreshAll,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Online Spring Boot + Neon PostgreSQL Health Strip
+              ConnectionStatusBanner(
+                isChecking: health.isChecking,
+                hasInternet: health.hasInternet,
+                isBackendReachable: health.isBackendReachable,
+                latencyMs: health.latencyMs,
+                detailMessage: health.detailMessage,
+                onRetry: () =>
+                    ref.read(backendHealthProvider.notifier).checkHealth(),
+              ),
+              const SizedBox(height: 12),
+
+              // Compact Welcome + GPS Location Readiness Bar
+              SaaSCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: (loc.isGpsLive ? c.success : c.warning)
+                            .withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        AppIcons.locationGps,
+                        size: 20,
+                        color: loc.isGpsLive ? c.success : c.warning,
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Live Smartwatch Alert Banner (if any received)
-            if (emergencyState.incomingSmartwatchAlert != null)
-              _buildIncomingWatchAlertBanner(
-                context,
-                ref,
-                emergencyState.incomingSmartwatchAlert!,
-              ),
-
-            // 2. ESP32 Hardware Companion Card
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: InkWell(
-                onTap: () => context.push('/hardware'),
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: Colors.grey.shade300),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.04),
-                        blurRadius: 4,
-                        offset: const Offset(0, 2),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Hello, ${user?.fullName.split(' ').first ?? 'Citizen'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            loc.isGpsLive
+                                ? 'GPS Locked (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})'
+                                : (loc.statusMessage ??
+                                      'Acquiring live GPS fix...'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    IconButton(
+                      tooltip: 'Refresh GPS',
+                      onPressed: loc.isLoading
+                          ? null
+                          : () => ref
+                                .read(locationNotifierProvider.notifier)
+                                .refreshLocation(),
+                      icon: loc.isLoading
+                          ? SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: c.blue,
+                              ),
+                            )
+                          : Icon(Icons.my_location_rounded, color: c.blue),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // Active Emergency Alert Banner if an incident is live in Neon PostgreSQL
+              if (emergency.isEmergencyActive &&
+                  emergency.activeIncident != null) ...[
+                SaaSCard(
+                  onTap: () => context.push('/sos'),
+                  backgroundColor: c.danger.withValues(alpha: 0.10),
+                  borderColor: c.danger,
+                  padding: const EdgeInsets.all(15),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.memory,
-                        color: watchState.isConnected
-                            ? AppTheme.trustBlue
-                            : Colors.grey,
-                      ),
-                      const SizedBox(width: 10),
+                      Icon(AppIcons.alertCritical, color: c.danger, size: 26),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              watchState.deviceName,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              watchState.isConnected
-                                  ? 'Connected • MPU6050 + MAX30102 • USB 5V'
-                                  : 'Hardware Standby • Tap to view status',
+                              'ACTIVE SOS: ${emergency.activeIncident!.status.replaceAll('_', ' ')}',
                               style: TextStyle(
-                                fontSize: 11,
-                                color: watchState.isConnected
-                                    ? AppTheme.verifiedGreen
-                                    : Colors.grey,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: c.danger,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              emergency.activeIncident!.assignedHospitalName ??
+                                  'Hospital and responder dispatch live — tap to track.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.textPrimary,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const Icon(
-                        Icons.chevron_right,
-                        size: 20,
-                        color: Colors.grey,
-                      ),
+                      Icon(Icons.chevron_right_rounded, color: c.danger),
                     ],
                   ),
                 ),
-              ),
-            ),
+                const SizedBox(height: 14),
+              ],
 
-            // 3. Emergency Category Selector
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Select Emergency Category:',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.textPrimaryLight,
-                    ),
+              // Primary Hero SOS Emergency Dispatch Card
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [c.navy, const Color(0xFF1A365D)],
                   ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 38,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _categories.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final cat = _categories[index];
-                        final isSelected =
-                            emergencyState.selectedCategory == cat['id'];
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: c.blue.withValues(alpha: 0.35),
+                    width: 1,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: c.danger,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(
+                            AppIcons.emergencySos,
+                            color: Colors.white,
+                            size: 24,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Instant Emergency Dispatch',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                'Alerts nearest hospital ER, EMS fleet & verified responders',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Compact Category Pills
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _categories.map((cat) {
+                        final selected = _selectedCategory == cat.$1;
                         return ChoiceChip(
-                          avatar: Icon(
-                            cat['icon'] as IconData,
-                            size: 16,
-                            color: isSelected
-                                ? Colors.white
-                                : AppTheme.emergencyDarkRed,
+                          label: Text(cat.$2),
+                          selected: selected,
+                          onSelected: (_) =>
+                              setState(() => _selectedCategory = cat.$1),
+                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          selectedColor: c.cyan,
+                          labelStyle: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: selected ? c.navy : Colors.white,
                           ),
-                          label: Text(
-                            cat['label'] as String,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: isSelected
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              color: isSelected
-                                  ? Colors.white
-                                  : AppTheme.textPrimaryLight,
-                            ),
+                          side: BorderSide(
+                            color: selected
+                                ? c.cyan
+                                : Colors.white.withValues(alpha: 0.2),
                           ),
-                          selected: isSelected,
-                          selectedColor: AppTheme.emergencyDarkRed,
-                          backgroundColor: Colors.grey.shade100,
-                          onSelected: (val) {
-                            if (val) {
-                              ref
-                                  .read(emergencyNotifierProvider.notifier)
-                                  .setCategory(cat['id'] as String);
-                            }
-                          },
+                          visualDensity: VisualDensity.compact,
                         );
-                      },
+                      }).toList(),
                     ),
-                  ),
-                ],
-              ),
-            ),
+                    const SizedBox(height: 14),
 
-            // 4. Central SOS Section
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                vertical: 20.0,
-                horizontal: 16.0,
-              ),
-              child: Column(
-                children: [
-                  const Text(
-                    'IN IMMEDIATE DANGER OR ACCIDENT?',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.1,
-                      color: AppTheme.emergencyDarkRed,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  // Prominent 3D SOS Button
-                  GestureDetector(
-                    onTap: () {
-                      ref
-                          .read(emergencyNotifierProvider.notifier)
-                          .startEmergencyCountdown(
-                            source: 'MANUAL_SOS',
-                            reason:
-                                'Manual SOS: ${emergencyState.selectedCategory}',
-                            category: emergencyState.selectedCategory,
-                            score: 1.0,
-                            countdownDuration: 10,
-                          );
-                    },
-                    child: Container(
-                      width: 155,
-                      height: 155,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const RadialGradient(
-                          center: Alignment(-0.2, -0.3),
-                          radius: 0.9,
-                          colors: [
-                            Color(0xFFFF5252),
-                            Color(0xFFD32F2F),
-                            Color(0xFF8B0000),
-                          ],
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFFD32F2F).withOpacity(0.45),
-                            blurRadius: 28,
-                            spreadRadius: 6,
-                            offset: const Offset(0, 6),
+                    SizedBox(
+                      height: 50,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: c.danger,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                        ],
-                      ),
-                      child: Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            AppIcons.brandLogo(size: 38, isGlyphOnly: true),
-                            const SizedBox(height: 2),
-                            const Text(
-                              'SOS',
-                              style: TextStyle(
-                                fontSize: 36,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                                letterSpacing: 2,
-                              ),
-                            ),
-                            Text(
-                              'PRESS FOR HELP',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white70,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                          ],
                         ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Includes 10-second cancel window to prevent accidental alerts',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textSecondaryLight,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 5. Quick Action Grid to All Ecosystem Modules
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Emergency Modules & Care Network',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.textPrimaryLight,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  GridView.count(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisCount: 2,
-                    crossAxisSpacing: 10,
-                    mainAxisSpacing: 10,
-                    childAspectRatio: 1.45,
-                    children: [
-                      _buildActionCard(
-                        context,
-                        title: 'AI Medical Triage',
-                        subtitle: 'Live Gemini Clinical AI',
-                        icon: AppIcons.triageAi,
-                        color: Colors.purple.shade700,
-                        badge: 'ONLINE AI',
-                        onTap: () => context.push('/ai'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'First Aid Guide',
-                        subtitle: 'CPR & trauma manuals',
-                        icon: AppIcons.firstAid,
-                        color: AppTheme.trustBlue,
-                        badge: 'CLINICAL',
-                        onTap: () => context.push('/first-aid'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'Nearby Hospitals',
-                        subtitle: 'ICU & Trauma beds',
-                        icon: AppIcons.hospital,
-                        color: Colors.teal.shade700,
-                        onTap: () => context.push('/hospitals'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'Ambulance Fleet',
-                        subtitle: 'ALS / BLS tracking',
-                        icon: AppIcons.ambulance,
-                        color: Colors.deepOrange.shade700,
-                        onTap: () => context.push('/ambulance'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'Volunteer Hub',
-                        subtitle: 'NSS & Red Cross Responders',
-                        icon: AppIcons.responder,
-                        color: Colors.green.shade700,
-                        badge: 'DISPATCH',
-                        onTap: () => context.push('/responder'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'Live Map',
-                        subtitle: 'GPS & OpenStreetMap',
-                        icon: AppIcons.map,
-                        color: Colors.indigo.shade600,
-                        badge: 'ONLINE',
-                        onTap: () => context.push('/map'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'Emergency Contacts',
-                        subtitle: 'Instant SMS recipients',
-                        icon: AppIcons.emergencyContact,
-                        color: Colors.blueGrey.shade700,
-                        onTap: () => context.push('/contacts'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'ESP32 Hardware',
-                        subtitle: 'Triage sensor telemetry',
-                        icon: Icons.memory,
-                        color: Colors.cyan.shade800,
-                        badge: 'BLE GATT',
-                        onTap: () => context.push('/hardware'),
-                      ),
-                      _buildActionCard(
-                        context,
-                        title: 'Medical Expenses',
-                        subtitle: 'Transparent cost ledger',
-                        icon: AppIcons.expenses,
-                        color: Colors.brown.shade700,
-                        onTap: () => context.push('/expenses'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-
-            // 6. Recent Emergency Incidents History
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Recent Emergency Incidents',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      if (emergencyState.incidentHistory.isNotEmpty)
-                        Text(
-                          '${emergencyState.incidentHistory.length} recorded',
+                        onPressed:
+                            (!health.hasInternet || emergency.isSubmitting)
+                            ? null
+                            : _triggerSos,
+                        icon: emergency.isSubmitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.emergency_share_rounded),
+                        label: Text(
+                          emergency.isEmergencyActive
+                              ? 'VIEW ACTIVE SOS TRACKER'
+                              : 'TRIGGER EMERGENCY SOS',
                           style: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.4,
                           ),
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (emergencyState.incidentHistory.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Center(
-                        child: Text(
-                          'No recent emergencies recorded.\nYour monitoring is active and standing by.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: Colors.grey),
-                        ),
-                      ),
-                    )
-                  else
-                    ListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: emergencyState.incidentHistory.take(5).length,
-                      itemBuilder: (context, index) {
-                        final incident = emergencyState.incidentHistory[index];
-                        return _buildIncidentTile(context, incident);
-                      },
                     ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // ESP32 Hardware Monitor Summary (Honest Empty / Live State)
+              SectionHeader(
+                title: 'ESP32 Hardware Triage Node',
+                subtitle: 'BLE GATT + Wi-Fi accident detection sensor link',
+                trailing: TextButton(
+                  onPressed: () => context.push('/hardware'),
+                  child: const Text('Configure'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SaaSCard(
+                onTap: () => context.push('/hardware'),
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          hardware.isConnected
+                              ? AppIcons.bluetooth
+                              : AppIcons.hardware,
+                          size: 20,
+                          color: hardware.isConnected
+                              ? c.success
+                              : c.textSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            hardware.isConnected
+                                ? '${hardware.deviceName} Connected'
+                                : (hardware.registeredDevices.isNotEmpty
+                                      ? 'Paired: ${hardware.registeredDevices.first.deviceIdentifier}'
+                                      : 'No Hardware Paired'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ),
+                        StatusBadge(
+                          label: hardware.isConnected
+                              ? 'BLE LIVE'
+                              : (hardware.hasServerTelemetry
+                                    ? 'CLOUD SYNC'
+                                    : 'OFFLINE'),
+                          tone: hardware.isConnected
+                              ? StatusBadgeTone.success
+                              : (hardware.hasServerTelemetry
+                                    ? StatusBadgeTone.info
+                                    : StatusBadgeTone.neutral),
+                          compact: true,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        _vitalMiniCell(
+                          context,
+                          'Heart Rate',
+                          hardware.heartRateBpm != null
+                              ? '${hardware.heartRateBpm} BPM'
+                              : '-- BPM',
+                          c.danger,
+                        ),
+                        const SizedBox(width: 8),
+                        _vitalMiniCell(
+                          context,
+                          'SpO2',
+                          hardware.spo2Percent != null
+                              ? '${hardware.spo2Percent}%'
+                              : '--%',
+                          c.cyan,
+                        ),
+                        const SizedBox(width: 8),
+                        _vitalMiniCell(
+                          context,
+                          'IMU G-Force',
+                          hardware.accelMagnitudeG != null
+                              ? '${hardware.accelMagnitudeG!.toStringAsFixed(2)}G'
+                              : '-- G',
+                          c.blue,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              // Clinical & Network Quick Actions Grid
+              const SectionHeader(
+                title: 'Emergency Care & Tools',
+                subtitle: 'Live map, clinical AI, contacts, and records',
+              ),
+              const SizedBox(height: 10),
+              GridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.15,
+                children: [
+                  _quickActionTile(
+                    context,
+                    icon: AppIcons.map,
+                    color: c.blue,
+                    title: 'Live Network Map',
+                    subtitle: 'OpenStreetMap OSM',
+                    onTap: () => context.push('/map'),
+                  ),
+                  _quickActionTile(
+                    context,
+                    icon: AppIcons.triageAi,
+                    color: c.purple,
+                    title: 'AI Triage Guide',
+                    subtitle: 'Clinical instructions',
+                    onTap: () => context.push('/ai'),
+                  ),
+                  _quickActionTile(
+                    context,
+                    icon: AppIcons.firstAid,
+                    color: c.success,
+                    title: 'First Aid Manual',
+                    subtitle: 'CPR & trauma care',
+                    onTap: () => context.push('/first-aid'),
+                  ),
+                  _quickActionTile(
+                    context,
+                    icon: AppIcons.contacts,
+                    color: c.warning,
+                    title: 'Emergency Contacts',
+                    subtitle: 'Trusted ICE list',
+                    onTap: () => context.push('/contacts'),
+                  ),
+                  _quickActionTile(
+                    context,
+                    icon: AppIcons.expenses,
+                    color: c.cyan,
+                    title: 'Medical Expenses',
+                    subtitle: 'Bills & insurance log',
+                    onTap: () => context.push('/expenses'),
+                  ),
+                  _quickActionTile(
+                    context,
+                    icon: AppIcons.hardware,
+                    color: c.navy,
+                    title: 'ESP32 Hardware',
+                    subtitle: 'Sensor & Wi-Fi link',
+                    onTap: () => context.push('/hardware'),
+                  ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 20),
+
+              // Nearby Verified Partner Hospitals (Live Neon Data)
+              SectionHeader(
+                title: 'Verified Partner Hospitals',
+                subtitle: 'Live ICU beds & ambulance counts from Neon DB',
+                trailing: TextButton(
+                  onPressed: () => context.push('/hospitals'),
+                  child: const Text('See All'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              hospitalsAsync.when(
+                loading: () => const SaaSCard(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (err, _) => SaaSErrorState(
+                  message: err.toString(),
+                  onRetry: () => ref.invalidate(hospitalsProvider),
+                ),
+                data: (hospitals) {
+                  if (hospitals.isEmpty) {
+                    return SaaSEmptyState(
+                      icon: AppIcons.hospital,
+                      title: 'No Verified Hospitals Returned',
+                      message:
+                          'Pull to refresh or verify internet connectivity.',
+                      actionLabel: 'Retry',
+                      onAction: () => ref.invalidate(hospitalsProvider),
+                    );
+                  }
+                  final preview = hospitals.take(3).toList();
+                  return Column(
+                    children: preview
+                        .map(
+                          (h) => Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: MobileHospitalCard(
+                              hospital: h,
+                              onCallPressed: () async {
+                                final ok =
+                                    await ExternalLauncherService.dialPhone(
+                                      h.phoneNumber,
+                                    );
+                                if (!ok && context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Dial ER Desk directly: ${h.phoneNumber}',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                              onDirectionsPressed: () async {
+                                await ExternalLauncherService.openOpenStreetMapDirections(
+                                  targetLat: h.latitude,
+                                  targetLng: h.longitude,
+                                  originLat: loc.isGpsLive
+                                      ? loc.latitude
+                                      : null,
+                                  originLng: loc.isGpsLive
+                                      ? loc.longitude
+                                      : null,
+                                );
+                              },
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+
+              // Digital Medical ID Card
+              const SectionHeader(
+                title: 'Digital Medical ID',
+                subtitle: 'Shared automatically with attending ER on dispatch',
+              ),
+              const SizedBox(height: 8),
+              MedicalIdCard(
+                user: user,
+                onEdit: () => context.push('/profile'),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildActionCard(
-    BuildContext context, {
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    String? badge,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+  Widget _vitalMiniCell(
+    BuildContext context,
+    String label,
+    String value,
+    Color color,
+  ) {
+    final c = context.appColors;
+    return Expanded(
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey.shade200),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.03),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
+          color: c.surfaceSecondary,
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: color.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(icon, color: color, size: 22),
-                ),
-                if (badge != null)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: color.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      badge,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                        color: color,
-                      ),
-                    ),
-                  ),
-              ],
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 10.5, color: c.textSecondary),
             ),
-            Column(
+            const SizedBox(height: 2),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: value.startsWith('--') ? c.textSecondary : color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _quickActionTile(
+    BuildContext context, {
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final c = context.appColors;
+    return SaaSCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, size: 19, color: color),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.textPrimary,
+                  ),
                 ),
                 Text(
                   subtitle,
-                  style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10.5, color: c.textSecondary),
                 ),
               ],
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildIncidentTile(BuildContext context, IncidentModel incident) {
-    Color statusColor = AppTheme.trustBlue;
-    if (incident.status == 'CANCELLED') statusColor = Colors.grey;
-    if (incident.status == 'DISPATCHED' || incident.status == 'IN_PROGRESS')
-      statusColor = AppTheme.emergencyRed;
-    if (incident.status == 'RESOLVED') statusColor = AppTheme.verifiedGreen;
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: Colors.grey.shade200),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        leading: CircleAvatar(
-          backgroundColor: statusColor.withOpacity(0.15),
-          child: Icon(
-            incident.source.contains('ESP32') || incident.source.contains('SMARTWATCH')
-                ? Icons.memory
-                : Icons.phone_android,
-            color: statusColor,
-            size: 20,
-          ),
-        ),
-        title: Text(
-          incident.detectionReason,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitle: Text(
-          '${incident.source} • ${incident.deliveryStatus} • ${incident.createdAt.hour}:${incident.createdAt.minute.toString().padLeft(2, '0')}',
-          style: const TextStyle(fontSize: 10),
-        ),
-        trailing: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: statusColor.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            incident.status,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
-              color: statusColor,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildIncomingWatchAlertBanner(
-    BuildContext context,
-    WidgetRef ref,
-    IncidentModel alert,
-  ) {
-    return Container(
-      margin: const EdgeInsets.all(12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFEBEE),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.red.shade300, width: 1.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.warning, color: Colors.red, size: 22),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  (alert.source == 'ESP32_HARDWARE' || alert.source == 'ESP32_TRIAGE')
-                      ? 'CRITICAL ESP32 HARDWARE TRIAGE ALERT!'
-                      : 'CRITICAL ACCIDENT ALERT DETECTED!',
-                  style: const TextStyle(
-                    color: Colors.red,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.close, size: 18),
-                onPressed: () => ref
-                    .read(emergencyNotifierProvider.notifier)
-                    .dismissIncomingAlert(),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            alert.detectionReason,
-            style: const TextStyle(fontSize: 12, color: Colors.black87),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: () => ref
-                    .read(emergencyNotifierProvider.notifier)
-                    .dismissIncomingAlert(),
-                child: const Text(
-                  'Dismiss',
-                  style: TextStyle(color: Colors.grey),
-                ),
-              ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.emergencyRed,
-                  foregroundColor: Colors.white,
-                ),
-                icon: const Icon(Icons.arrow_forward, size: 16),
-                label: const Text('Open Emergency'),
-                onPressed: () {
-                  ref
-                      .read(emergencyNotifierProvider.notifier)
-                      .dismissIncomingAlert();
-                  context.push('/sos');
-                },
-              ),
-            ],
           ),
         ],
       ),
-    );
-  }
-
-  void _showIncomingWatchAlertDialog(
-    BuildContext context,
-    WidgetRef ref,
-    IncidentModel alert,
-  ) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        return AlertDialog(
-          title: Row(
-            children: [
-              const Icon(Icons.warning, color: Colors.red),
-              const SizedBox(width: 8),
-              Text(
-                (alert.source == 'ESP32_HARDWARE' || alert.source == 'ESP32_TRIAGE')
-                    ? 'ESP32 Hardware Alert!'
-                    : 'Emergency Alert!',
-              ),
-            ],
-          ),
-          content: Text(
-            'Hardware device (${alert.source}) detected: ${alert.detectionReason}.\n\nWould you like to open the Emergency SOS screen to confirm dispatch or cancel if safe?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                ref
-                    .read(emergencyNotifierProvider.notifier)
-                    .dismissIncomingAlert();
-                Navigator.of(ctx).pop();
-              },
-              child: const Text('Dismiss (I am OK)'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.emergencyRed,
-              ),
-              onPressed: () {
-                ref
-                    .read(emergencyNotifierProvider.notifier)
-                    .dismissIncomingAlert();
-                Navigator.of(ctx).pop();
-                context.push('/sos');
-              },
-              child: const Text(
-                'View SOS Dispatch',
-                style: TextStyle(color: Colors.white),
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }

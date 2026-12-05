@@ -23,7 +23,7 @@ class NotificationsScreen extends ConsumerWidget {
               },
               child: const Text(
                 'Mark All Read',
-                style: TextStyle(color: Colors.white, fontSize: 12),
+                style: TextStyle(fontSize: 12),
               ),
             ),
         ],
@@ -64,17 +64,16 @@ class NotificationsScreen extends ConsumerWidget {
       iconColor = Colors.deepOrange;
     }
 
+    final c = context.appColors;
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: notif.isRead
-              ? Colors.grey.shade200
-              : AppTheme.emergencyRed.withOpacity(0.4),
+          color: notif.isRead ? c.border : c.danger.withValues(alpha: 0.45),
         ),
       ),
-      color: notif.isRead ? Colors.white : const Color(0xFFFFF8F8),
+      color: notif.isRead ? c.surface : c.danger.withValues(alpha: 0.06),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         leading: CircleAvatar(

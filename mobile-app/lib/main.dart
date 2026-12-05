@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme/app_theme.dart';
+import 'providers/emergency_provider.dart';
+import 'providers/theme_provider.dart';
 import 'router/app_router.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const ProviderScope(child: EmergencyAssistanceApp()));
 }
@@ -17,8 +19,7 @@ class EmergencyAssistanceApp extends ConsumerStatefulWidget {
       _EmergencyAssistanceAppState();
 }
 
-class _EmergencyAssistanceAppState
-    extends ConsumerState<EmergencyAssistanceApp>
+class _EmergencyAssistanceAppState extends ConsumerState<EmergencyAssistanceApp>
     with WidgetsBindingObserver {
   static const _channel = MethodChannel('net.vvit.csp.emergency/notifications');
 
@@ -26,9 +27,7 @@ class _EmergencyAssistanceAppState
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _checkPendingRoute();
-    });
+    _checkPendingNotifications();
   }
 
   @override
@@ -40,33 +39,54 @@ class _EmergencyAssistanceAppState
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _checkPendingRoute();
+      _checkPendingNotifications();
     }
   }
 
-  Future<void> _checkPendingRoute() async {
+  Future<void> _checkPendingNotifications() async {
     try {
-      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
-        'getPendingNotificationRoute',
-      );
-      if (res != null && res.containsKey('route')) {
-        final route = res['route'] as String;
-        if (route.isNotEmpty) {
-          ref.read(appRouterProvider).go(route);
+      final result = await _channel.invokeMethod('getPendingNotificationRoute');
+      if (result != null && result is Map) {
+        final route = result['route'] as String?;
+        final incidentId = result['incidentId'] as String?;
+        if (route == 'sos') {
+          if (incidentId != null && incidentId.contains('escalated')) {
+            ref
+                .read(emergencyNotifierProvider.notifier)
+                .startEmergencyCountdown(
+                  source: 'SMARTWATCH_AUTO',
+                  category: 'ROAD_ACCIDENT',
+                  reason: 'Confirmed critical smartwatch SOS escalation',
+                  immediate: true,
+                );
+          } else {
+            ref
+                .read(emergencyNotifierProvider.notifier)
+                .triggerIncomingSmartwatchAlert(
+                  incidentId: incidentId ?? 'wear-inc',
+                  reason: 'High-impact fall detected by Wear OS',
+                  peakAccelG: 3.6,
+                );
+          }
+          ref.read(appRouterProvider).go('/sos');
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      // Ignored on non-Android platforms or unit test harness
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
+    final themeMode = ref.watch(themeModeProvider);
+
     return MaterialApp.router(
       title: 'Emergency Alert & Hospital Assistance',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
-      themeMode: ThemeMode.light,
+      themeMode: themeMode,
       routerConfig: router,
     );
   }

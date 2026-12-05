@@ -1,120 +1,138 @@
-import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import '../constants/api_endpoints.dart';
-import '../../providers/connectivity_provider.dart';
 import '../storage/local_store.dart';
 
 class ApiClient {
-  final Dio dio;
-  final LocalStore localStore;
-  Future<void>? _warmupFuture;
+  late final Dio dio;
+  final LocalStore _localStore;
 
-  ApiClient({required this.localStore})
-    : dio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 45),
-          sendTimeout: const Duration(seconds: 45),
-          receiveTimeout: const Duration(seconds: 75),
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-          },
-        ),
-      ) {
+  static Future<bool> isDeviceOnline() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      return results.any((r) => r != ConnectivityResult.none);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  ApiClient({required LocalStore localStore}) : _localStore = localStore {
+    dio = Dio(
+      BaseOptions(
+        baseUrl: ApiEndpoints.baseUrl,
+        connectTimeout: const Duration(seconds: 45),
+        sendTimeout: const Duration(seconds: 45),
+        receiveTimeout: const Duration(seconds: 75),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+      ),
+    );
+
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          final online = await isDeviceOnline();
-          if (!online) {
+          final isOnline = await isDeviceOnline();
+          if (!isOnline) {
             return handler.reject(
               DioException(
                 requestOptions: options,
                 type: DioExceptionType.connectionError,
-                message:
-                    'Active internet connection is required (Online-only mode).',
+                error:
+                    'No internet connection. Reconnect Wi-Fi or mobile data to use this online app.',
               ),
             );
           }
 
-          final token = await localStore.getToken();
+          final token = await _localStore.getToken();
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
           }
           return handler.next(options);
         },
-        onError: (DioException error, handler) {
-          return handler.next(error);
+        onError: (DioException e, handler) {
+          return handler.next(e);
         },
       ),
     );
   }
 
-  /// Sends a lightweight public request to wake up the cloud backend on Render
-  /// if it has spun down due to inactivity. Never throws.
-  Future<void> warmUpBackend() {
-    _warmupFuture ??= () async {
-      try {
-        if (!await isDeviceOnline()) return;
-        await dio.get(
-          ApiEndpoints.hospitals,
-          options: Options(
-            sendTimeout: const Duration(seconds: 45),
-            receiveTimeout: const Duration(seconds: 75),
-          ),
-        );
-      } catch (_) {
-        // Best-effort wake-up only
-      }
-    }();
-    return _warmupFuture!;
+  /// Pings the live Spring Boot + Neon PostgreSQL backend and returns latency in ms.
+  Future<int> checkBackendHealth() async {
+    final stopwatch = Stopwatch()..start();
+    final response = await dio.get(
+      ApiEndpoints.hospitals,
+      options: Options(
+        connectTimeout: const Duration(seconds: 25),
+        receiveTimeout: const Duration(seconds: 25),
+      ),
+    );
+    stopwatch.stop();
+    if (response.statusCode != null &&
+        response.statusCode! >= 200 &&
+        response.statusCode! < 300) {
+      return stopwatch.elapsedMilliseconds;
+    }
+    throw DioException(
+      requestOptions: response.requestOptions,
+      response: response,
+      type: DioExceptionType.badResponse,
+    );
   }
 
-  /// Formats Dio and general network errors into concise, user-friendly messages
-  /// without exposing internal developer timeout hints.
-  static String formatError(Object error, String fallback) {
-    if (error is DioException) {
-      final data = error.response?.data;
-      if (data is Map) {
-        final errors = data['errors'];
-        if (errors is Map && errors.isNotEmpty) {
-          final firstError = errors.values.first;
-          if (firstError != null && firstError.toString().isNotEmpty) {
-            return firstError.toString();
-          }
-        }
-        if (data['message'] != null && data['message'].toString().isNotEmpty) {
-          return data['message'].toString();
-        }
-      }
+  /// Non-blocking warm-up ping on app start to mitigate Render free-tier cold starts.
+  Future<void> warmUpBackend() async {
+    try {
+      await checkBackendHealth();
+    } catch (_) {
+      // Non-critical warm-up ping
+    }
+  }
 
-      switch (error.type) {
-        case DioExceptionType.connectionTimeout:
-        case DioExceptionType.sendTimeout:
-        case DioExceptionType.receiveTimeout:
-          return 'Cloud server is taking longer than usual to wake up. Please try again in a few seconds.';
-        case DioExceptionType.connectionError:
-          return 'Unable to reach the emergency cloud server. Check your internet connection and retry.';
-        case DioExceptionType.badCertificate:
-          return 'Secure connection verification failed. Please check your device date and network.';
-        case DioExceptionType.badResponse:
-          final code = error.response?.statusCode;
-          if (code == 401) {
-            return 'Invalid credentials or expired session. Please sign in again.';
+  /// Translates network / backend Dio errors into user-readable clinical messages.
+  static String formatError(
+    dynamic e, [
+    String fallback = 'Unexpected network failure.',
+  ]) {
+    if (e is DioException) {
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout) {
+        return 'The cloud server is taking a moment to wake up. Please retry in a few seconds.';
+      }
+      if (e.type == DioExceptionType.connectionError) {
+        return e.error?.toString().isNotEmpty == true
+            ? e.error.toString()
+            : 'Cannot reach the cloud emergency server. Verify internet access.';
+      }
+      if (e.response != null) {
+        final data = e.response?.data;
+        if (data is Map) {
+          if (data['errors'] is Map && (data['errors'] as Map).isNotEmpty) {
+            final firstValue = (data['errors'] as Map).values.first;
+            if (firstValue != null && firstValue.toString().isNotEmpty) {
+              return firstValue.toString();
+            }
           }
-          if (code == 403) {
-            return 'Access denied for your account role.';
+          if (data['message'] != null &&
+              data['message'].toString().isNotEmpty) {
+            return data['message'].toString();
           }
-          if (code != null && code >= 500) {
-            return 'Emergency cloud server encountered an internal error ($code). Please retry shortly.';
-          }
-          break;
-        case DioExceptionType.cancel:
-          return 'Request was cancelled.';
-        case DioExceptionType.unknown:
-        default:
-          return fallback;
+        }
+        if (e.response?.statusCode == 401) {
+          return 'Session expired or invalid credentials. Please sign in again.';
+        }
+        if (e.response?.statusCode == 403) {
+          return 'Access denied for your current role permissions.';
+        }
+        if (e.response?.statusCode == 409) {
+          return 'Record conflict (already exists or modified concurrently).';
+        }
+        return 'Server returned status ${e.response?.statusCode}.';
       }
     }
-    return fallback;
+    final cleaned = e?.toString().replaceAll('Exception: ', '');
+    return (cleaned != null && cleaned.isNotEmpty) ? cleaned : fallback;
   }
 }

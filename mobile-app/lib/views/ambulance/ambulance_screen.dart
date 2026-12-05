@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/app_theme.dart';
 import '../../providers/ambulance_provider.dart';
 import '../../models/ambulance_model.dart';
+import '../../services/external_launcher_service.dart';
 
 class AmbulanceScreen extends ConsumerWidget {
   const AmbulanceScreen({super.key});
@@ -14,7 +16,6 @@ class AmbulanceScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Ambulance Fleet & Dispatch'),
-        backgroundColor: Colors.deepOrange.shade800,
         actions: [
           IconButton(
             tooltip: 'Refresh Fleet',
@@ -122,16 +123,9 @@ class AmbulanceScreen extends ConsumerWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.deepOrange.shade400, width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.deepOrange.withOpacity(0.1),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
+        color: context.appColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: statusColor.withValues(alpha: 0.45), width: 1.5),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,11 +170,11 @@ class AmbulanceScreen extends ConsumerWidget {
           const SizedBox(height: 8),
           Text(
             'Type: ${amb.type} • Hospital: ${amb.hospitalName ?? 'Unassigned Base'}',
-            style: const TextStyle(fontSize: 12, color: Colors.black87),
+            style: TextStyle(fontSize: 12, color: context.appColors.textPrimary),
           ),
           Text(
             'Driver: ${amb.driverName} (${amb.driverPhone}) • ETA: ${amb.etaMinutes} mins',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+            style: TextStyle(fontSize: 12, color: context.appColors.textSecondary),
           ),
           const SizedBox(height: 12),
 
@@ -204,14 +198,19 @@ class AmbulanceScreen extends ConsumerWidget {
                   ),
                   icon: const Icon(Icons.phone, size: 16),
                   label: const Text('Call Driver'),
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Simulated Call: Dialing ${amb.driverName} at ${amb.driverPhone}',
-                        ),
-                      ),
+                  onPressed: () async {
+                    final ok = await ExternalLauncherService.dialPhone(
+                      amb.driverPhone,
                     );
+                    if (!ok && context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Dial driver directly: ${amb.driverPhone}',
+                          ),
+                        ),
+                      );
+                    }
                   },
                 ),
               ),

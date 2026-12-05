@@ -5,6 +5,7 @@ import '../../core/network/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/emergency_contact_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../services/external_launcher_service.dart';
 
 final contactsProvider = FutureProvider<List<EmergencyContactModel>>((
   ref,
@@ -181,14 +182,19 @@ class ContactsScreen extends ConsumerWidget {
                   ),
                   trailing: IconButton(
                     icon: const Icon(Icons.call, color: AppTheme.verifiedGreen),
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Dialing ${contact.name} (${contact.phoneNumber})...',
-                          ),
-                        ),
+                    onPressed: () async {
+                      final ok = await ExternalLauncherService.dialPhone(
+                        contact.phoneNumber,
                       );
+                      if (!ok && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Dial contact directly: ${contact.phoneNumber}',
+                            ),
+                          ),
+                        );
+                      }
                     },
                   ),
                 ),

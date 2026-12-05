@@ -1,80 +1,144 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
+import '../core/network/api_client.dart';
 import '../services/ble_service.dart';
 import 'auth_provider.dart';
 import 'emergency_provider.dart';
 
+bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
+
+class PairedHardwareDevice {
+  final String deviceIdentifier;
+  final String name;
+  final String status;
+  final DateTime? lastSeenAt;
+
+  PairedHardwareDevice({
+    required this.deviceIdentifier,
+    required this.name,
+    required this.status,
+    this.lastSeenAt,
+  });
+
+  factory PairedHardwareDevice.fromJson(Map<String, dynamic> json) {
+    return PairedHardwareDevice(
+      deviceIdentifier:
+          (json['deviceIdentifier'] ?? json['identifier'] ?? '').toString(),
+      name: (json['deviceName'] ?? json['name'] ?? 'ESP32 Triage Unit')
+          .toString(),
+      status: (json['status'] ?? 'PAIRED').toString(),
+      lastSeenAt: json['lastSeenAt'] != null
+          ? DateTime.tryParse(json['lastSeenAt'].toString())
+          : null,
+    );
+  }
+}
+
 class HardwareTriageState {
-  final bool isConnected;
+  final bool isConnected; // Active local BLE GATT connection
+  final bool hasServerTelemetry; // Confirmed cloud telemetry from Neon
   final String deviceName;
   final String deviceIdentifier;
-  final String powerSource;
-  final bool isMonitoringSensors;
-  final String lastTelemetryLog;
-  final int heartRateBpm;
-  final int spo2Percent;
-  final double accelMagnitudeG;
   final String operatingState;
   final bool isBleScanning;
-  final String pairingStatus;
+  final bool isLoadingDevices;
+  final String pairingStatus; // NOT_PAIRED, PAIRED, CLAIMING
   final String? pairingChallenge;
   final String? provisionedToken;
   final List<ScanResult> discoveredDevices;
+  final List<PairedHardwareDevice> registeredDevices;
 
-  HardwareTriageState({
+  // Sensor metrics remain null until real BLE or server telemetry is received.
+  final int? heartRateBpm;
+  final int? spo2Percent;
+  final double? accelMagnitudeG;
+  final bool mpu6050Ready;
+  final bool max30102Ready;
+  final DateTime? lastTelemetryAt;
+  final String lastTelemetryLog;
+  final String? errorMessage;
+
+  const HardwareTriageState({
     this.isConnected = false,
-    this.deviceName = 'ESP32 Hardware Triage (CSP-Triage-V1)',
-    this.deviceIdentifier = 'CSP-Triage-V1',
-    this.powerSource = 'USB 5V Regulated (ESP32 DevKit v1)',
-    this.isMonitoringSensors = true,
-    this.lastTelemetryLog =
-        'GATT Triage Gateway initialized · Ready to scan for ESP32 DevKit v1',
-    this.heartRateBpm = 72,
-    this.spo2Percent = 98,
-    this.accelMagnitudeG = 0.99,
-    this.operatingState = 'NORMAL_MONITORING',
+    this.hasServerTelemetry = false,
+    this.deviceName = 'ESP32 Hardware Triage',
+    this.deviceIdentifier = '',
+    this.operatingState = 'DISCONNECTED',
     this.isBleScanning = false,
-    this.pairingStatus = 'PAIRED',
+    this.isLoadingDevices = false,
+    this.pairingStatus = 'NOT_PAIRED',
     this.pairingChallenge,
     this.provisionedToken,
     this.discoveredDevices = const [],
+    this.registeredDevices = const [],
+    this.heartRateBpm,
+    this.spo2Percent,
+    this.accelMagnitudeG,
+    this.mpu6050Ready = false,
+    this.max30102Ready = false,
+    this.lastTelemetryAt,
+    this.lastTelemetryLog = 'No BLE device connected or paired.',
+    this.errorMessage,
   });
+
+  bool get hasLiveVitals =>
+      heartRateBpm != null || spo2Percent != null || accelMagnitudeG != null;
 
   HardwareTriageState copyWith({
     bool? isConnected,
+    bool? hasServerTelemetry,
     String? deviceName,
     String? deviceIdentifier,
-    String? powerSource,
-    bool? isMonitoringSensors,
-    String? lastTelemetryLog,
-    int? heartRateBpm,
-    int? spo2Percent,
-    double? accelMagnitudeG,
     String? operatingState,
     bool? isBleScanning,
+    bool? isLoadingDevices,
     String? pairingStatus,
     String? pairingChallenge,
     String? provisionedToken,
     List<ScanResult>? discoveredDevices,
+    List<PairedHardwareDevice>? registeredDevices,
+    int? heartRateBpm,
+    int? spo2Percent,
+    double? accelMagnitudeG,
+    bool clearTelemetry = false,
+    bool? mpu6050Ready,
+    bool? max30102Ready,
+    DateTime? lastTelemetryAt,
+    String? lastTelemetryLog,
+    String? errorMessage,
   }) {
     return HardwareTriageState(
       isConnected: isConnected ?? this.isConnected,
+      hasServerTelemetry: clearTelemetry
+          ? false
+          : (hasServerTelemetry ?? this.hasServerTelemetry),
       deviceName: deviceName ?? this.deviceName,
       deviceIdentifier: deviceIdentifier ?? this.deviceIdentifier,
-      powerSource: powerSource ?? this.powerSource,
-      isMonitoringSensors: isMonitoringSensors ?? this.isMonitoringSensors,
-      lastTelemetryLog: lastTelemetryLog ?? this.lastTelemetryLog,
-      heartRateBpm: heartRateBpm ?? this.heartRateBpm,
-      spo2Percent: spo2Percent ?? this.spo2Percent,
-      accelMagnitudeG: accelMagnitudeG ?? this.accelMagnitudeG,
       operatingState: operatingState ?? this.operatingState,
       isBleScanning: isBleScanning ?? this.isBleScanning,
+      isLoadingDevices: isLoadingDevices ?? this.isLoadingDevices,
       pairingStatus: pairingStatus ?? this.pairingStatus,
       pairingChallenge: pairingChallenge ?? this.pairingChallenge,
       provisionedToken: provisionedToken ?? this.provisionedToken,
       discoveredDevices: discoveredDevices ?? this.discoveredDevices,
+      registeredDevices: registeredDevices ?? this.registeredDevices,
+      heartRateBpm: clearTelemetry ? null : (heartRateBpm ?? this.heartRateBpm),
+      spo2Percent: clearTelemetry ? null : (spo2Percent ?? this.spo2Percent),
+      accelMagnitudeG: clearTelemetry
+          ? null
+          : (accelMagnitudeG ?? this.accelMagnitudeG),
+      mpu6050Ready: clearTelemetry ? false : (mpu6050Ready ?? this.mpu6050Ready),
+      max30102Ready: clearTelemetry
+          ? false
+          : (max30102Ready ?? this.max30102Ready),
+      lastTelemetryAt: clearTelemetry
+          ? null
+          : (lastTelemetryAt ?? this.lastTelemetryAt),
+      lastTelemetryLog: lastTelemetryLog ?? this.lastTelemetryLog,
+      errorMessage: errorMessage,
     );
   }
 }
@@ -87,68 +151,172 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
   StreamSubscription? _bleScanSub;
   StreamSubscription? _bleStatusSub;
 
-  HardwareTriageNotifier(this.ref) : super(HardwareTriageState()) {
-    _initBleSubscriptions();
-    fetchLatestHardwareTelemetry();
+  HardwareTriageNotifier(this.ref) : super(const HardwareTriageState()) {
+    if (!_isFlutterTest) {
+      _initBleListeners();
+      loadRegisteredDevices();
+    }
   }
 
-  void _initBleSubscriptions() {
-    _bleStatusSub = bleService.statusStream.listen((status) {
-      state = state.copyWith(lastTelemetryLog: status);
+  void _initBleListeners() {
+    _bleTelemetrySub = bleService.telemetryStream.listen((t) {
+      final hasMpu = (t.sensorFlags & 0x01) != 0 || t.accelMagnitude > 0;
+      final hasMax = (t.sensorFlags & 0x02) != 0 || t.heartRate > 0;
+      state = state.copyWith(
+        isConnected: true,
+        heartRateBpm: t.heartRate > 0 ? t.heartRate : null,
+        spo2Percent: t.spo2 > 0 ? t.spo2 : null,
+        accelMagnitudeG: t.accelMagnitude,
+        mpu6050Ready: hasMpu,
+        max30102Ready: hasMax,
+        operatingState: t.stateName,
+        lastTelemetryAt: DateTime.now(),
+        lastTelemetryLog:
+            'BLE Packet #${t.seqNum} · ${t.stateName} · Accel ${t.accelMagnitude.toStringAsFixed(2)}G'
+            '${t.heartRate > 0 ? ' · HR ${t.heartRate} BPM' : ''}'
+            '${t.spo2 > 0 ? ' · SpO2 ${t.spo2}%' : ''}',
+        errorMessage: null,
+      );
+
+      if (t.seqNum % 5 == 0 && state.deviceIdentifier.isNotEmpty) {
+        _relayTelemetryToBackend(t.toJson(state.deviceIdentifier));
+      }
+    });
+
+    _bleEmergencySub = bleService.emergencyStream.listen((event) {
+      state = state.copyWith(
+        heartRateBpm: event.hrAtEvent > 0 ? event.hrAtEvent : state.heartRateBpm,
+        spo2Percent: event.spo2AtEvent > 0 ? event.spo2AtEvent : state.spo2Percent,
+        operatingState: 'EMERGENCY_ALERT',
+        lastTelemetryAt: DateTime.now(),
+        lastTelemetryLog:
+            'HARDWARE EMERGENCY #${event.eventId}: Peak ${event.peakAccelG.toStringAsFixed(2)}G · Stillness ${event.stillnessSec.toStringAsFixed(1)}s',
+      );
+
+      ref.read(emergencyNotifierProvider.notifier).startEmergencyCountdown(
+            source: 'ESP32_HARDWARE',
+            category: 'ROAD_ACCIDENT',
+            reason:
+                'Impact ${event.peakAccelG.toStringAsFixed(1)}G & post-impact stillness detected by ESP32 hardware.',
+            seconds: 10,
+          );
     });
 
     _bleScanSub = bleService.scanResults.listen((results) {
       state = state.copyWith(discoveredDevices: results);
     });
 
-    _bleTelemetrySub = bleService.telemetryStream.listen((t) {
+    _bleStatusSub = bleService.statusStream.listen((msg) {
+      final disconnected = msg.toLowerCase().contains('disconnected');
       state = state.copyWith(
-        isConnected: true,
-        heartRateBpm: t.heartRate > 0 ? t.heartRate : state.heartRateBpm,
-        spo2Percent: t.spo2 > 0 ? t.spo2 : state.spo2Percent,
-        accelMagnitudeG: t.accelMagnitude,
-        operatingState: t.stateName,
-        lastTelemetryLog:
-            'GATT Packet #0x01: HR ${t.heartRate} BPM, SpO2 ${t.spo2}%, Accel ${t.accelMagnitude.toStringAsFixed(2)}G, State: ${t.stateName}',
+        isConnected: disconnected ? false : state.isConnected,
+        operatingState: disconnected ? 'DISCONNECTED' : state.operatingState,
+        lastTelemetryLog: msg,
       );
-
-      // Relay telemetry to Spring Boot backend
-      _forwardTelemetryToBackend(t);
-    });
-
-    _bleEmergencySub = bleService.emergencyStream.listen((e) {
-      state = state.copyWith(
-        operatingState: 'EMERGENCY_ALERT',
-        lastTelemetryLog:
-            'CRITICAL ESP32 EVENT: Peak Accel ${e.peakAccelG.toStringAsFixed(2)}g, Stillness ${e.stillnessSec.toStringAsFixed(1)}s.',
-      );
-
-      // Trigger phone-side emergency countdown and trauma dispatch
-      ref.read(emergencyNotifierProvider.notifier).startEmergencyCountdown(
-            source: 'ESP32_HARDWARE',
-            reason:
-                'Severe impact (${e.peakAccelG.toStringAsFixed(2)}g) and stillness (${e.stillnessSec.toStringAsFixed(1)}s) confirmed by ESP32 Triage Hardware',
-            score: 0.98,
-            countdownDuration: 10,
-          );
     });
   }
 
-  Future<void> _forwardTelemetryToBackend(DecodedTelemetry t) async {
+  Future<void> _relayTelemetryToBackend(Map<String, dynamic> payload) async {
     try {
       final apiClient = ref.read(apiClientProvider);
-      final payload = t.toJson(state.deviceIdentifier);
       await apiClient.dio.post(ApiEndpoints.deviceTelemetry, data: payload);
     } catch (_) {
+      // Online sync failure logged honestly without faking state
       state = state.copyWith(
         lastTelemetryLog:
-            'Telemetry relay requires active internet connection.',
+            'BLE live, but cloud telemetry upload failed (check internet/server).',
       );
     }
   }
 
+  Future<void> loadRegisteredDevices() async {
+    final auth = ref.read(authNotifierProvider);
+    if (auth.status != AuthStatus.authenticated) return;
+
+    state = state.copyWith(isLoadingDevices: true, errorMessage: null);
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      final resp = await apiClient.dio.get(ApiEndpoints.devices);
+      final devices = resp.data is List
+          ? (resp.data as List)
+                .map(
+                  (d) => PairedHardwareDevice.fromJson(
+                    Map<String, dynamic>.from(d),
+                  ),
+                )
+                .toList()
+          : const <PairedHardwareDevice>[];
+
+      if (devices.isNotEmpty) {
+        final primary = devices.first;
+        state = state.copyWith(
+          isLoadingDevices: false,
+          registeredDevices: devices,
+          deviceIdentifier: primary.deviceIdentifier,
+          deviceName: primary.name,
+          pairingStatus: 'PAIRED',
+          operatingState: state.isConnected ? state.operatingState : 'PAIRED_OFFLINE',
+          lastTelemetryLog:
+              'Paired device ${primary.deviceIdentifier} found on Neon PostgreSQL.',
+        );
+        await fetchLatestHardwareTelemetry(primary.deviceIdentifier);
+      } else {
+        state = state.copyWith(
+          isLoadingDevices: false,
+          registeredDevices: const [],
+          pairingStatus: 'NOT_PAIRED',
+          operatingState: state.isConnected ? state.operatingState : 'DISCONNECTED',
+          lastTelemetryLog: 'No ESP32 device claimed for this account.',
+        );
+      }
+    } catch (e) {
+      state = state.copyWith(
+        isLoadingDevices: false,
+        errorMessage: ApiClient.formatError(e),
+      );
+    }
+  }
+
+  Future<void> fetchLatestHardwareTelemetry([String? deviceIdOverride]) async {
+    final id = deviceIdOverride ?? state.deviceIdentifier;
+    if (id.isEmpty) return;
+
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      final res = await apiClient.dio.get(
+        ApiEndpoints.deviceTelemetryLatest(id),
+      );
+      if (res.statusCode == 200 && res.data is Map) {
+        final d = Map<String, dynamic>.from(res.data);
+        final int? hr = (d['heartRateBpm'] ?? d['heartRate'] as num?)?.toInt();
+        final int? spo2 = (d['spo2Percent'] ?? d['spo2'] as num?)?.toInt();
+        final double? accel =
+            (d['accelMagnitudeG'] ?? d['accelMagnitude'] as num?)?.toDouble();
+
+        if (hr != null || spo2 != null || accel != null) {
+          state = state.copyWith(
+            hasServerTelemetry: true,
+            heartRateBpm: hr != null && hr > 0 ? hr : null,
+            spo2Percent: spo2 != null && spo2 > 0 ? spo2 : null,
+            accelMagnitudeG: accel,
+            mpu6050Ready: accel != null,
+            max30102Ready: (hr != null && hr > 0) || (spo2 != null && spo2 > 0),
+            operatingState:
+                (d['operatingState'] ?? d['deviceState'] ?? 'ONLINE_CLOUD')
+                    .toString(),
+            lastTelemetryAt: DateTime.now(),
+            lastTelemetryLog: 'Synced cloud telemetry for $id.',
+            errorMessage: null,
+          );
+        }
+      }
+    } catch (_) {
+      // No telemetry snapshot yet or server unreachable
+    }
+  }
+
   Future<void> startScan() async {
-    state = state.copyWith(isBleScanning: true);
+    state = state.copyWith(isBleScanning: true, errorMessage: null);
     await bleService.startScan();
     state = state.copyWith(isBleScanning: false);
   }
@@ -160,36 +328,50 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
 
   Future<bool> connectToBleDevice(BluetoothDevice device) async {
     final success = await bleService.connectToDevice(device);
+    final label = device.platformName.isNotEmpty
+        ? device.platformName
+        : device.remoteId.str;
     state = state.copyWith(
       isConnected: success,
-      deviceName: device.platformName.isNotEmpty
-          ? device.platformName
-          : device.remoteId.str,
+      deviceName: label,
+      operatingState: success ? 'BLE_CONNECTED' : 'DISCONNECTED',
+      lastTelemetryLog: success
+          ? 'Connected via Bluetooth LE to $label'
+          : 'Failed to establish BLE GATT connection.',
     );
     return success;
   }
 
   Future<void> disconnectBle() async {
     await bleService.disconnect();
-    state = state.copyWith(isConnected: false);
+    state = state.copyWith(
+      isConnected: false,
+      clearTelemetry: true,
+      operatingState:
+          state.registeredDevices.isNotEmpty ? 'PAIRED_OFFLINE' : 'DISCONNECTED',
+      lastTelemetryLog: 'Bluetooth hardware disconnected.',
+    );
   }
 
   Future<String?> requestPairingChallenge(String deviceIdentifier) async {
+    state = state.copyWith(errorMessage: null);
     try {
       final apiClient = ref.read(apiClientProvider);
       final res = await apiClient.dio.post(
         ApiEndpoints.devicePairingChallenge,
-        data: {'deviceIdentifier': deviceIdentifier},
+        data: {'deviceIdentifier': deviceIdentifier.trim()},
       );
-      if (res.statusCode == 200 && res.data != null) {
-        final challenge = res.data['challengeToken'] as String?;
+      if (res.statusCode == 200 && res.data is Map) {
+        final challenge = res.data['challengeToken']?.toString();
         state = state.copyWith(
-          deviceIdentifier: deviceIdentifier,
+          deviceIdentifier: deviceIdentifier.trim(),
           pairingChallenge: challenge,
         );
         return challenge;
       }
-    } catch (_) {}
+    } catch (e) {
+      state = state.copyWith(errorMessage: ApiClient.formatError(e));
+    }
     return null;
   }
 
@@ -198,33 +380,53 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
     required String challengeToken,
     required String secretCode,
   }) async {
+    state = state.copyWith(pairingStatus: 'CLAIMING', errorMessage: null);
     try {
       final apiClient = ref.read(apiClientProvider);
       final res = await apiClient.dio.post(
         ApiEndpoints.deviceClaim,
         data: {
-          'deviceIdentifier': deviceIdentifier,
-          'challengeToken': challengeToken,
-          'secretCode': secretCode,
+          'deviceIdentifier': deviceIdentifier.trim(),
+          'challengeToken': challengeToken.trim(),
+          'secretCode': secretCode.trim(),
         },
       );
-      if (res.statusCode == 200 && res.data != null) {
-        final token = res.data['token'] as String?;
+      if (res.statusCode == 200 && res.data is Map) {
+        final token = res.data['token']?.toString();
         state = state.copyWith(
+          deviceIdentifier: deviceIdentifier.trim(),
           pairingStatus: 'PAIRED',
           provisionedToken: token,
-          lastTelemetryLog: 'Device paired successfully. Token provisioned.',
+          lastTelemetryLog:
+              'Device $deviceIdentifier claimed on Neon PostgreSQL.',
         );
 
-        // If connected via BLE, auto-provision token to ESP32 firmware
         if (token != null && bleService.isConnected) {
           await bleService.provisionDeviceAuthToken(token);
         }
-
+        await loadRegisteredDevices();
         return token;
       }
-    } catch (_) {}
+    } catch (e) {
+      state = state.copyWith(
+        pairingStatus: 'NOT_PAIRED',
+        errorMessage: ApiClient.formatError(e),
+      );
+    }
     return null;
+  }
+
+  Future<bool> unpairDevice(String deviceIdentifier) async {
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      await apiClient.dio.delete(ApiEndpoints.deviceById(deviceIdentifier));
+      state = state.copyWith(clearTelemetry: true);
+      await loadRegisteredDevices();
+      return true;
+    } catch (e) {
+      state = state.copyWith(errorMessage: ApiClient.formatError(e));
+      return false;
+    }
   }
 
   Future<void> sendCancelEmergency() async {
@@ -233,62 +435,21 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
     }
   }
 
-  Future<void> sendSimulateImpact() async {
-    if (bleService.isConnected) {
-      await bleService.simulateImpactSpike();
-    } else {
-      replayAccidentTelemetrySpike();
+  Future<bool> sendSimulateImpact() async {
+    if (!bleService.isConnected) {
+      state = state.copyWith(
+        lastTelemetryLog:
+            'Hardware test unavailable: connect physical ESP32 over BLE first.',
+        errorMessage: 'Connect ESP32 DevKit v1 via Bluetooth LE to send commands.',
+      );
+      return false;
     }
+    return bleService.simulateImpactSpike();
   }
 
-  Future<void> sendWifiProvisioning(String ssid, String pass) async {
-    if (bleService.isConnected) {
-      await bleService.provisionWifi(ssid, pass);
-    }
-  }
-
-  Future<void> fetchLatestHardwareTelemetry() async {
-    try {
-      final apiClient = ref.read(apiClientProvider);
-      final res = await apiClient.dio.get(ApiEndpoints.esp32TelemetryLatest);
-      if (res.statusCode == 200 && res.data != null) {
-        final d = res.data;
-        state = state.copyWith(
-          heartRateBpm: (d['heartRateBpm'] as num?)?.toInt() ?? state.heartRateBpm,
-          spo2Percent: (d['spo2Percent'] as num?)?.toInt() ?? state.spo2Percent,
-          accelMagnitudeG: (d['accelMagnitudeG'] as num?)?.toDouble() ?? state.accelMagnitudeG,
-          operatingState: d['operatingState'] ?? state.operatingState,
-          lastTelemetryLog:
-              'ESP32 Telemetry: HR ${d['heartRateBpm'] ?? 74} BPM, SpO2 ${d['spo2Percent'] ?? 98}%, Accel ${(d['accelMagnitudeG'] as num?)?.toStringAsFixed(2) ?? "1.00"}G',
-        );
-      }
-    } catch (_) {}
-  }
-
-  void toggleConnection() {
-    state = state.copyWith(isConnected: !state.isConnected);
-  }
-
-  void toggleSensorMonitoring() {
-    state = state.copyWith(isMonitoringSensors: !state.isMonitoringSensors);
-  }
-
-  // Sensor Replay Harness: Simulates an impact spike event from ESP32 hardware
-  void replayAccidentTelemetrySpike() {
-    state = state.copyWith(
-      lastTelemetryLog:
-          'CRITICAL ESP32 EVENT: Peak Accel 3.82g, Stillness 10s. Triage Countdown active.',
-      operatingState: 'EMERGENCY_ALERT',
-      heartRateBpm: 112,
-    );
-
-    ref.read(emergencyNotifierProvider.notifier).startEmergencyCountdown(
-          source: 'ESP32_HARDWARE',
-          reason:
-              'Severe impact and post-collision stillness detected by ESP32 Triage Hardware',
-          score: 0.96,
-          countdownDuration: 10,
-        );
+  Future<bool> sendWifiProvisioning(String ssid, String pass) async {
+    if (!bleService.isConnected) return false;
+    return bleService.provisionWifi(ssid, pass);
   }
 
   @override
@@ -303,8 +464,8 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
 
 final hardwareTriageNotifierProvider =
     StateNotifierProvider<HardwareTriageNotifier, HardwareTriageState>((ref) {
-  return HardwareTriageNotifier(ref);
-});
+      return HardwareTriageNotifier(ref);
+    });
 
 typedef WatchState = HardwareTriageState;
 typedef WatchNotifier = HardwareTriageNotifier;

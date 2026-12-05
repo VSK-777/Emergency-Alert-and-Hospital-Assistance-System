@@ -5,102 +5,111 @@ import '../models/notification_model.dart';
 import 'auth_provider.dart';
 
 class NotificationState {
-  final bool isLoading;
   final List<NotificationModel> notifications;
   final int unreadCount;
+  final bool isLoading;
   final String? errorMessage;
 
-  NotificationState({
-    this.isLoading = false,
+  const NotificationState({
     this.notifications = const [],
     this.unreadCount = 0,
+    this.isLoading = false,
     this.errorMessage,
   });
 
   NotificationState copyWith({
-    bool? isLoading,
     List<NotificationModel>? notifications,
     int? unreadCount,
+    bool? isLoading,
     String? errorMessage,
   }) {
     return NotificationState(
-      isLoading: isLoading ?? this.isLoading,
       notifications: notifications ?? this.notifications,
       unreadCount: unreadCount ?? this.unreadCount,
+      isLoading: isLoading ?? this.isLoading,
       errorMessage: errorMessage,
     );
   }
 }
 
 class NotificationNotifier extends StateNotifier<NotificationState> {
-  final ApiClient apiClient;
+  final ApiClient _apiClient;
 
-  NotificationNotifier({required this.apiClient}) : super(NotificationState());
+  NotificationNotifier(this._apiClient) : super(const NotificationState());
 
-  Future<void> loadIncidentNotifications(String incidentId) async {
+  Future<void> loadForIncident(String incidentId) async {
     if (incidentId.isEmpty) return;
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      final response = await apiClient.dio.get(
+      final resp = await _apiClient.dio.get(
         ApiEndpoints.notificationsByIncident(incidentId),
       );
-      if (response.statusCode == 200 && response.data is List) {
-        final list = (response.data as List)
-            .map((e) => NotificationModel.fromJson(e))
+      if (resp.data is List) {
+        final serverItems = (resp.data as List)
+            .map(
+              (json) => NotificationModel.fromJson(
+                Map<String, dynamic>.from(json),
+              ),
+            )
             .toList();
-        list.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-        state = state.copyWith(
+
+        // Preserve any unread/read local toggles for already seen notifications
+        final existingById = {
+          for (final item in state.notifications) item.id: item,
+        };
+        final merged = serverItems.map((item) {
+          final existing = existingById[item.id];
+          if (existing != null && existing.isRead) {
+            return item.copyWith(isRead: true);
+          }
+          return item;
+        }).toList();
+
+        state = NotificationState(
+          notifications: merged,
+          unreadCount: merged.where((n) => !n.isRead).length,
           isLoading: false,
-          notifications: list,
-          unreadCount: list.where((n) => !n.isRead).length,
-          errorMessage: null,
         );
-        return;
+      } else {
+        state = state.copyWith(isLoading: false);
       }
+    } catch (e) {
       state = state.copyWith(
         isLoading: false,
-        errorMessage: 'Unable to fetch incident notifications.',
-      );
-    } catch (_) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: 'Notifications require an active online connection.',
+        errorMessage: ApiClient.formatError(e),
       );
     }
   }
 
-  void addNotification(NotificationModel notif) {
-    final updated = [notif, ...state.notifications];
+  void addNotification(NotificationModel notification) {
+    if (state.notifications.any((n) => n.id == notification.id)) return;
+    final list = [notification, ...state.notifications];
     state = state.copyWith(
-      notifications: updated,
-      unreadCount: updated.where((n) => !n.isRead).length,
+      notifications: list,
+      unreadCount: list.where((n) => !n.isRead).length,
     );
   }
 
   void markAsRead(String id) {
-    final updated = state.notifications.map((n) {
-      if (n.id == id) {
-        return n.copyWith(isRead: true);
-      }
-      return n;
+    final list = state.notifications.map((n) {
+      return n.id == id ? n.copyWith(isRead: true) : n;
     }).toList();
-
     state = state.copyWith(
-      notifications: updated,
-      unreadCount: updated.where((n) => !n.isRead).length,
+      notifications: list,
+      unreadCount: list.where((n) => !n.isRead).length,
     );
   }
 
   void markAllAsRead() {
-    final updated = state.notifications
+    final list = state.notifications
         .map((n) => n.copyWith(isRead: true))
         .toList();
-    state = state.copyWith(notifications: updated, unreadCount: 0);
+    state = state.copyWith(notifications: list, unreadCount: 0);
   }
 }
 
 final notificationNotifierProvider =
     StateNotifierProvider<NotificationNotifier, NotificationState>((ref) {
       final apiClient = ref.watch(apiClientProvider);
-      return NotificationNotifier(apiClient: apiClient);
+      return NotificationNotifier(apiClient);
     });

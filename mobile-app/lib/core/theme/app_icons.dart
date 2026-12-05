@@ -1,292 +1,242 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'app_theme.dart';
 
-/// Centralized Iconography & Brand System for Emergency Alert & Hospital Assistance System.
-/// Strictly follows: Minimal + Futuristic + Professional + Premium + Clean.
-///
-/// Features:
-/// 1. [BrandLogoWidget] - Canvas-rendered vector mark combining:
-///    - Protective Shield (Defense & Patient Safety)
-///    - Clinical Medical Cross (Emergency Healthcare)
-///    - Vitallink Cardiac ECG Waveform (Real-time life telemetry)
-///    - Radiating Location Radar Beacon (GPS dispatch signal)
-/// 2. [AppIcons] - Coherent semantic icon mappings with zero misrepresentations.
+/// Unified, semantic medical & emergency icon constants for VVIT Emergency Grid.
 class AppIcons {
-  // Brand & Master Symbols
-  static Widget brandLogo({
-    double size = 48.0,
-    bool withGlow = false,
-    bool isGlyphOnly = false,
-  }) {
-    return BrandLogoWidget(
-      size: size,
-      withGlow: withGlow,
-      isGlyphOnly: isGlyphOnly,
-    );
-  }
+  AppIcons._();
 
-  // --- Emergency & SOS ---
-  static const IconData sos = Icons.crisis_alert_rounded;
-  static const IconData emergencyBeacon = Icons.fmd_bad_outlined;
-  static const IconData accidentDetection = Icons.car_crash_outlined;
-  static const IconData fallImpact = Icons.personal_injury_outlined;
-  static const IconData warning = Icons.warning_amber_rounded;
-  static const IconData alertCritical = Icons.report_problem_rounded;
-  static const IconData cancelEmergency = Icons.cancel_outlined;
-
-  // --- Healthcare & Medical Services ---
-  static const IconData hospital = Icons.local_hospital_outlined;
-  static const IconData ambulance = Icons.airport_shuttle_outlined; // Proper medical transit vehicle
-  static const IconData firstAid = Icons.medical_services_outlined;  // Proper first aid kit
-  static const IconData medicalInfo = Icons.health_and_safety_outlined;
-  static const IconData medicalRecord = Icons.description_outlined;
-  static const IconData medication = Icons.medication_outlined;
-  static const IconData expenses = Icons.receipt_long_outlined;
-  static const IconData bloodType = Icons.bloodtype_outlined;
-  static const IconData heartPulse = Icons.monitor_heart_outlined;
-  static const IconData bed = Icons.bed_outlined;
+  static const IconData shield = Icons.shield_outlined;
+  static const IconData emergencySos = Icons.sos_rounded;
+  static const IconData hospital = Icons.local_hospital_rounded;
+  static const IconData ambulance = Icons.airport_shuttle_rounded;
+  static const IconData responder = Icons.medical_services_rounded;
+  static const IconData heartRate = Icons.monitor_heart_rounded;
+  static const IconData firstAid = Icons.healing_rounded;
+  static const IconData accidentDetection = Icons.sensors_rounded;
+  static const IconData locationGps = Icons.my_location_rounded;
+  static const IconData map = Icons.map_rounded;
+  static const IconData profile = Icons.person_outline_rounded;
   static const IconData triageAi = Icons.psychology_outlined;
+  static const IconData notifications = Icons.notifications_outlined;
+  static const IconData expenses = Icons.receipt_long_outlined;
+  static const IconData contacts = Icons.contact_phone_outlined;
+  static const IconData watch = Icons.watch_rounded;
+  static const IconData hardware = Icons.memory_rounded;
+  static const IconData bluetooth = Icons.bluetooth_connected_rounded;
 
-  // --- Telemetry, Smartwatch & Sensors ---
-  static const IconData watch = Icons.watch_outlined;
-  static const IconData sensors = Icons.sensors_outlined;
-  static const IconData liveLocation = Icons.my_location_outlined;
-  static const IconData map = Icons.map_outlined;
-  static const IconData navigation = Icons.navigation_outlined;
-  static const IconData battery = Icons.battery_charging_full_outlined;
-  static const IconData signal = Icons.signal_cellular_alt_outlined;
-
-  // --- Responders & Field Coordination ---
-  static const IconData responder = Icons.shield_outlined;
-  static const IconData responderActive = Icons.verified_user_outlined;
-  static const IconData emergencyContact = Icons.contact_phone_outlined;
-  static const IconData phone = Icons.phone_outlined;
-  static const IconData callEmergency = Icons.phone_in_talk_outlined;
-
-  // --- Interface & Controls ---
-  static const IconData userProfile = Icons.account_circle_outlined;
-  static const IconData settings = Icons.tune_outlined;
-  static const IconData notifications = Icons.notifications_active_outlined;
-  static const IconData notificationNone = Icons.notifications_none_outlined;
-  static const IconData search = Icons.search_rounded;
-  static const IconData refresh = Icons.refresh_rounded;
-  static const IconData success = Icons.check_circle_outline_rounded;
-  static const IconData verified = Icons.verified_outlined;
-  static const IconData lock = Icons.lock_outline_rounded;
-  static const IconData email = Icons.email_outlined;
-  static const IconData edit = Icons.edit_outlined;
-  static const IconData arrowForward = Icons.arrow_forward_rounded;
-  static const IconData arrowBack = Icons.arrow_back_rounded;
-  static const IconData close = Icons.close_rounded;
+  static const IconData alertCritical = Icons.warning_amber_rounded;
+  static const IconData emergencyBeacon = Icons.emergency_share_rounded;
+  static const IconData medication = Icons.medication_rounded;
+  static const IconData alertOnline = Icons.cloud_done_rounded;
+  static const IconData alertOffline = Icons.cloud_off_rounded;
+  static const IconData verified = Icons.verified_rounded;
 }
 
-/// Canvas-rendered vector mark for the Unified Brand Symbol.
-/// Scales sharply at all device densities without raster artifacts.
+/// Custom brand emblem matching React `BrandIcon.tsx`:
+/// Deep Navy shield container, Healthcare Cyan signal arc, crisp cross,
+/// and Emergency Red heartbeat waveform.
 class BrandLogoWidget extends StatelessWidget {
   final double size;
-  final bool withGlow;
-  final bool isGlyphOnly;
+  final bool showContainer;
 
   const BrandLogoWidget({
     super.key,
-    this.size = 48.0,
-    this.withGlow = false,
-    this.isGlyphOnly = false,
+    this.size = 44,
+    this.showContainer = true,
   });
 
   @override
   Widget build(BuildContext context) {
+    final borderRadius = size * 0.25;
+    if (!showContainer) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _BrandLogoPainter(drawBackground: false)),
+      );
+    }
+
     return Container(
       width: size,
       height: size,
-      decoration: withGlow
-          ? BoxDecoration(
-              shape: isGlyphOnly ? BoxShape.circle : BoxShape.rectangle,
-              borderRadius:
-                  isGlyphOnly ? null : BorderRadius.circular(size * 0.22),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF1677FF).withValues(alpha: 0.28),
-                  blurRadius: size * 0.30,
-                  spreadRadius: 1,
-                ),
-              ],
-            )
-          : null,
-      child: CustomPaint(
-        size: Size(size, size),
-        painter: BrandLogoPainter(isGlyphOnly: isGlyphOnly),
+      decoration: BoxDecoration(
+        color: AppTheme.deepNavy,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(
+          color: AppTheme.clinicalCyan.withValues(alpha: 0.35),
+          width: 1,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: CustomPaint(painter: _BrandLogoPainter(drawBackground: true)),
       ),
     );
   }
 }
 
-class BrandLogoPainter extends CustomPainter {
-  final bool isGlyphOnly;
+/// Compact SaaS header lockup matching the web top navigation brand.
+class VitalGuardBrandLockup extends StatelessWidget {
+  final double iconSize;
+  final bool compact;
 
-  BrandLogoPainter({this.isGlyphOnly = false});
+  const VitalGuardBrandLockup({
+    super.key,
+    this.iconSize = 36,
+    this.compact = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.appColors;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        BrandLogoWidget(size: iconSize),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Emergency Alert',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: compact ? 15 : 17,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                  color: c.textPrimary,
+                  height: 1.1,
+                ),
+              ),
+              Text(
+                '& Hospital Assistance',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: compact ? 11 : 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.cyan,
+                  height: 1.2,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BrandLogoPainter extends CustomPainter {
+  final bool drawBackground;
+
+  _BrandLogoPainter({required this.drawBackground});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final double w = size.width;
-    final double h = size.height;
-    final double baseScale = w / 512.0;
+    final s = size.width;
+    final center = Offset(s * 0.5, s * 0.5);
 
-    // 1. Rounded-Square App Container (Primary Navy #102A43)
-    if (!isGlyphOnly) {
-      final RRect squircle = RRect.fromRectAndRadius(
-        Rect.fromLTWH(4 * baseScale, 4 * baseScale, 504 * baseScale, 504 * baseScale),
-        Radius.circular(112 * baseScale),
-      );
-      final Paint bgPaint = Paint()
-        ..color = const Color(0xFF102A43)
-        ..style = PaintingStyle.fill;
-      canvas.drawRRect(squircle, bgPaint);
-
-      final Paint bgStroke = Paint()
-        ..color = const Color(0xFF1E3A5F)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 8.0 * baseScale;
-      canvas.drawRRect(squircle, bgStroke);
+    if (drawBackground) {
+      final bgPaint = Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF102A43), Color(0xFF0A1929)],
+        ).createShader(Rect.fromLTWH(0, 0, s, s));
+      canvas.drawRect(Rect.fromLTWH(0, 0, s, s), bgPaint);
     }
 
-    final double fgScale = isGlyphOnly ? 1.0 : 0.8203125;
-    final double offsetX = (w - w * fgScale) / 2.0;
-    final double offsetY = (h - h * fgScale) / 2.0;
-
-    canvas.save();
-    canvas.translate(offsetX, offsetY);
-    canvas.scale(fgScale * baseScale, fgScale * baseScale);
-
-    // 2. Connected Telemetry Signal Arc (#20C7D9)
-    final Paint arcPaint = Paint()
-      ..color = const Color(0xFF20C7D9)
+    // Subtle concentric telemetry ring
+    final arcPaint = Paint()
+      ..color = const Color(0xFF16B8C8).withValues(alpha: 0.4)
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 15.0;
+      ..strokeWidth = s * 0.03
+      ..strokeCap = StrokeCap.round;
+
     canvas.drawArc(
-      Rect.fromCircle(center: const Offset(256, 118), radius: 68),
-      -math.pi * 0.74,
-      math.pi * 0.48,
+      Rect.fromCircle(center: center, radius: s * 0.4),
+      -2.3,
+      2.0,
       false,
       arcPaint,
     );
 
-    // 3. Protective Architectural Shield (#102A43 + #1677FF or #20C7D9 rim)
-    final Path shieldPath = Path()
-      ..moveTo(256, 106)
-      ..cubicTo(322, 106, 382, 122, 414, 146)
-      ..cubicTo(418, 150, 420, 156, 420, 164)
-      ..lineTo(420, 248)
-      ..cubicTo(420, 354, 344, 426, 256, 462)
-      ..cubicTo(168, 426, 92, 354, 92, 248)
-      ..lineTo(92, 164)
-      ..cubicTo(92, 156, 94, 150, 98, 146)
-      ..cubicTo(130, 122, 190, 106, 256, 106)
+    // Protective outer shield path (mirrors BrandIcon.tsx)
+    final shieldPath = Path()
+      ..moveTo(s * 0.5, s * 0.16)
+      ..lineTo(s * 0.77, s * 0.25)
+      ..cubicTo(s * 0.77, s * 0.25, s * 0.80, s * 0.54, s * 0.72, s * 0.67)
+      ..cubicTo(s * 0.65, s * 0.79, s * 0.5, s * 0.86, s * 0.5, s * 0.86)
+      ..cubicTo(s * 0.5, s * 0.86, s * 0.35, s * 0.79, s * 0.28, s * 0.67)
+      ..cubicTo(s * 0.20, s * 0.54, s * 0.23, s * 0.25, s * 0.23, s * 0.25)
       ..close();
 
-    canvas.drawPath(
-      shieldPath,
-      Paint()
-        ..color = const Color(0xFF102A43)
-        ..style = PaintingStyle.fill,
-    );
-    canvas.drawPath(
-      shieldPath,
-      Paint()
-        ..color = isGlyphOnly ? const Color(0xFF1677FF) : const Color(0xFF20C7D9)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 18.0
-        ..strokeJoin = StrokeJoin.round,
-    );
-
-    // 4. Crown Beacon Housing Notch & Telemetry Node
-    canvas.drawCircle(
-      const Offset(256, 106),
-      24.0,
-      Paint()..color = const Color(0xFF102A43),
-    );
-    canvas.drawCircle(
-      const Offset(256, 106),
-      14.0,
-      Paint()..color = const Color(0xFF20C7D9),
-    );
-
-    // 5. White Medical Cross (#FFFFFF) with Carved Negative Pulse Channel
-    canvas.saveLayer(const Rect.fromLTWH(130, 140, 252, 256), Paint());
-    final Paint crossPaint = Paint()
-      ..color = Colors.white
+    final shieldFill = Paint()
+      ..color = const Color(0xFF2563EB).withValues(alpha: 0.18)
       ..style = PaintingStyle.fill;
+    canvas.drawPath(shieldPath, shieldFill);
+
+    final shieldStroke = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF16B8C8), Color(0xFF2563EB)],
+      ).createShader(Rect.fromLTWH(0, 0, s, s))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.045
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(shieldPath, shieldStroke);
+
+    // Crisp medical cross inside shield
+    final crossPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.94)
+      ..style = PaintingStyle.fill;
+
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(222, 162, 68, 212),
-        const Radius.circular(16),
+        Rect.fromCenter(
+          center: Offset(s * 0.5, s * 0.50),
+          width: s * 0.11,
+          height: s * 0.32,
+        ),
+        Radius.circular(s * 0.025),
       ),
       crossPaint,
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(150, 234, 212, 68),
-        const Radius.circular(16),
+        Rect.fromCenter(
+          center: Offset(s * 0.5, s * 0.50),
+          width: s * 0.32,
+          height: s * 0.11,
+        ),
+        Radius.circular(s * 0.025),
       ),
       crossPaint,
     );
 
-    final Path cutPath = Path()
-      ..moveTo(146, 268)
-      ..lineTo(204, 268)
-      ..lineTo(228, 220)
-      ..lineTo(254, 318)
-      ..lineTo(280, 242)
-      ..lineTo(298, 268)
-      ..lineTo(366, 268);
-    canvas.drawPath(
-      cutPath,
-      Paint()
-        ..blendMode = BlendMode.clear
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 34.0
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
-    canvas.restore();
+    // Emergency Red ECG heartbeat pulse line
+    final pulsePath = Path()
+      ..moveTo(s * 0.27, s * 0.52)
+      ..lineTo(s * 0.40, s * 0.52)
+      ..lineTo(s * 0.45, s * 0.40)
+      ..lineTo(s * 0.51, s * 0.65)
+      ..lineTo(s * 0.57, s * 0.44)
+      ..lineTo(s * 0.62, s * 0.52)
+      ..lineTo(s * 0.73, s * 0.52);
 
-    // 6. Urgent Cardiac Pulse (#E53945) & Connected Telemetry Tail (#20C7D9)
-    final Path urgentPath = Path()
-      ..moveTo(152, 268)
-      ..lineTo(204, 268)
-      ..lineTo(228, 220)
-      ..lineTo(254, 318)
-      ..lineTo(280, 242)
-      ..lineTo(298, 268);
-    canvas.drawPath(
-      urgentPath,
-      Paint()
-        ..color = const Color(0xFFE53945)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 16.0
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    );
+    final pulsePaint = Paint()
+      ..color = const Color(0xFFDC2626)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = s * 0.048
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
 
-    final Path connPath = Path()
-      ..moveTo(298, 268)
-      ..lineTo(360, 268);
-    canvas.drawPath(
-      connPath,
-      Paint()
-        ..color = const Color(0xFF20C7D9)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 16.0
-        ..strokeCap = StrokeCap.round,
-    );
-    canvas.drawCircle(
-      const Offset(360, 268),
-      9.0,
-      Paint()..color = const Color(0xFF20C7D9),
-    );
-
-    canvas.restore();
+    canvas.drawPath(pulsePath, pulsePaint);
   }
 
   @override

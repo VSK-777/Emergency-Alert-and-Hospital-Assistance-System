@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/theme/app_theme.dart';
 import '../../providers/ai_assistant_provider.dart';
 
 class AiAssistantScreen extends ConsumerStatefulWidget {
@@ -175,9 +176,15 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
               itemBuilder: (context, idx) {
                 final prompt = _quickPrompts[idx];
                 return ActionChip(
-                  label: Text(prompt, style: const TextStyle(fontSize: 11)),
-                  backgroundColor: Colors.purple.shade50,
-                  side: BorderSide(color: Colors.purple.shade200),
+                  label: Text(
+                    prompt,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: context.appColors.textPrimary,
+                    ),
+                  ),
+                  backgroundColor: context.appColors.surfaceSecondary,
+                  side: BorderSide(color: context.appColors.border),
                   onPressed: () => _sendMessage(prompt),
                 );
               },
@@ -189,8 +196,8 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Colors.grey.shade300)),
+              color: context.appColors.surface,
+              border: Border(top: BorderSide(color: context.appColors.border)),
             ),
             child: Row(
               children: [
@@ -234,9 +241,11 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
         ),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: isUser ? Colors.purple.shade700 : Colors.grey.shade100,
+          color: isUser
+              ? context.appColors.blue
+              : context.appColors.surface,
           borderRadius: BorderRadius.circular(12),
-          border: isUser ? null : Border.all(color: Colors.grey.shade300),
+          border: isUser ? null : Border.all(color: context.appColors.border),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

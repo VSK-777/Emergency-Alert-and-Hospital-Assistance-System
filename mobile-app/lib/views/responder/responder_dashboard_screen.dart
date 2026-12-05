@@ -1,373 +1,432 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/constants/vvit_constants.dart';
+import 'package:go_router/go_router.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/app_theme.dart';
+import '../../models/incident_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/connectivity_provider.dart';
+import '../../providers/location_provider.dart';
 import '../../providers/responder_provider.dart';
-import '../../models/responder_model.dart';
+import '../../providers/theme_provider.dart';
+import '../../services/external_launcher_service.dart';
+import '../../widgets/saas_ui.dart';
 
-class ResponderDashboardScreen extends ConsumerWidget {
+class ResponderDashboardScreen extends ConsumerStatefulWidget {
   const ResponderDashboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final responderState = ref.watch(responderNotifierProvider);
-    final authState = ref.watch(authNotifierProvider);
-    final user = authState.user;
+  ConsumerState<ResponderDashboardScreen> createState() =>
+      _ResponderDashboardScreenState();
+}
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Community Responder Hub'),
-        backgroundColor: Colors.green.shade800,
+class _ResponderDashboardScreenState
+    extends ConsumerState<ResponderDashboardScreen> {
+  Future<void> _refresh() async {
+    await ref.read(locationNotifierProvider.notifier).refreshLocation();
+    await ref
+        .read(responderNotifierProvider.notifier)
+        .loadResponderDashboard();
+  }
+
+  Future<void> _showDeclineDialog(String incidentId) async {
+    final controller = TextEditingController();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Decline Assignment'),
+        content: TextField(
+          controller: controller,
+          decoration: const InputDecoration(
+            labelText: 'Reason (Optional)',
+            hintText: 'e.g., Attending another patient / Out of range',
+          ),
+        ),
         actions: [
-          IconButton(
-            tooltip: 'Refresh Active Alerts',
-            icon: const Icon(Icons.refresh),
-            onPressed: () {
-              ref
-                  .read(responderNotifierProvider.notifier)
-                  .loadNearbyResponders(
-                    VvitConstants.campusLatitude,
-                    VvitConstants.campusLongitude,
-                  );
-            },
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: context.appColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Decline'),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (responderState.errorMessage != null)
-              Container(
-                padding: const EdgeInsets.all(10),
-                margin: const EdgeInsets.only(bottom: 14),
-                decoration: BoxDecoration(
-                  color: Colors.red.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.red.shade200),
+    );
+
+    if (confirm == true && mounted) {
+      await ref
+          .read(responderNotifierProvider.notifier)
+          .declineAssignment(incidentId, reason: controller.text.trim());
+    }
+    controller.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.appColors;
+    final auth = ref.watch(authNotifierProvider);
+    final role = auth.user?.role ?? 'CITIZEN';
+    final health = ref.watch(backendHealthProvider);
+    final loc = ref.watch(locationNotifierProvider);
+    final state = ref.watch(responderNotifierProvider);
+    final notifier = ref.read(responderNotifierProvider.notifier);
+    final isDark = context.isDarkMode;
+
+    if (role != 'RESPONDER' && role != 'ADMIN') {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Responder Network')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: SaaSEmptyState(
+              icon: Icons.lock_outline_rounded,
+              title: 'Responder Clearance Required',
+              message:
+                  'Live incident claim and dispatch status updates are restricted to verified RESPONDER or ADMIN accounts.',
+              actionLabel: 'Back to Citizen Portal',
+              onAction: () => context.go('/home'),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Responder Mission Hub'),
+        actions: [
+          IconButton(
+            tooltip: 'Open Live Map',
+            icon: const Icon(AppIcons.map),
+            onPressed: () => context.push('/map'),
+          ),
+          IconButton(
+            tooltip: isDark ? 'Light Mode' : 'Dark Mode',
+            icon: Icon(
+              isDark ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
+            ),
+            onPressed: () =>
+                ref.read(themeModeProvider.notifier).toggleLightDark(context),
+          ),
+          IconButton(
+            tooltip: 'Sync Missions',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: state.isLoading ? null : _refresh,
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ConnectionStatusBanner(
+                isChecking: health.isChecking,
+                hasInternet: health.hasInternet,
+                isBackendReachable: health.isBackendReachable,
+                latencyMs: health.latencyMs,
+                detailMessage: health.detailMessage,
+                onRetry: () {
+                  ref.read(backendHealthProvider.notifier).checkHealth();
+                  _refresh();
+                },
+              ),
+              const SizedBox(height: 12),
+
+              if (state.errorMessage != null) ...[
+                SaaSErrorState(
+                  title: 'Responder API Notice',
+                  message: state.errorMessage!,
+                  onRetry: _refresh,
                 ),
-                child: Row(
+                const SizedBox(height: 12),
+              ],
+
+              // Responder Duty & Verification Banner
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: state.isAvailable ? c.navy : c.surfaceSecondary,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: state.isAvailable
+                        ? c.success.withValues(alpha: 0.45)
+                        : c.border,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.error_outline, color: Colors.red, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        responderState.errorMessage!,
-                        style: const TextStyle(fontSize: 12, color: Colors.red),
-                      ),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: (state.isAvailable ? c.success : c.textSecondary)
+                                .withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            AppIcons.responder,
+                            color: state.isAvailable
+                                ? c.success
+                                : c.textSecondary,
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                state.isAvailable
+                                    ? 'ON DUTY · READY FOR DISPATCH'
+                                    : 'OFF DUTY · STAND-DOWN',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: state.isAvailable
+                                      ? Colors.white
+                                      : c.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${state.myResponder?.organization ?? auth.user?.organization ?? 'First Responder Unit'} · ${state.myResponder?.verificationStatus ?? 'VERIFIED'}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: state.isAvailable
+                                      ? Colors.white70
+                                      : c.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: state.isAvailable,
+                          activeThumbColor: c.success,
+                          onChanged: state.isUpdating
+                              ? null
+                              : (val) => notifier.toggleAvailability(val),
+                        ),
+                      ],
                     ),
+                    if (state.myResponder != null &&
+                        state.myResponder!.skills.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: state.myResponder!.skills
+                            .map(
+                              (skill) => StatusBadge(
+                                label: skill,
+                                tone: StatusBadgeTone.success,
+                                compact: true,
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
                   ],
                 ),
               ),
+              const SizedBox(height: 16),
 
-            // Volunteer Profile Card
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.grey.shade300),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.04),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+              // Active Claimed Mission Pipeline
+              if (state.activeAssignment != null) ...[
+                _buildActiveMissionCard(
+                  context,
+                  state.activeAssignment!,
+                  notifier,
+                  loc.isGpsLive ? loc.latitude : null,
+                  loc.isGpsLive ? loc.longitude : null,
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Eligible Nearby Emergencies (Live DB Queue)
+              SectionHeader(
+                title: 'Incoming Nearby Emergencies',
+                subtitle: 'Live unassigned incidents synced from Neon DB',
+                trailing: StatusBadge(
+                  label: '${state.nearbyEmergencies.length} PENDING',
+                  tone: state.nearbyEmergencies.isEmpty
+                      ? StatusBadgeTone.neutral
+                      : StatusBadgeTone.danger,
+                  compact: true,
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: Colors.green.shade100,
-                        radius: 24,
-                        child: const Icon(
-                          AppIcons.responder,
-                          color: Colors.green,
-                          size: 28,
-                        ),
+              const SizedBox(height: 10),
+
+              if (state.isLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (state.nearbyEmergencies.isEmpty)
+                const SaaSEmptyState(
+                  icon: Icons.verified_user_outlined,
+                  title: 'No Unclaimed Emergencies',
+                  message:
+                      'Stay available on duty. New alerts near your GPS sector will appear here.',
+                )
+              else
+                ...state.nearbyEmergencies.map(
+                  (inc) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _buildEmergencyAlertCard(context, inc, notifier),
+                  ),
+                ),
+
+              const SizedBox(height: 16),
+
+              // Community Responder Network Roster
+              SectionHeader(
+                title: 'Verified Responder Grid',
+                subtitle: '${state.nearbyResponders.length} responders in sector',
+              ),
+              const SizedBox(height: 10),
+              if (state.nearbyResponders.isEmpty)
+                const SaaSEmptyState(
+                  icon: AppIcons.responder,
+                  title: 'No Responders Listed Nearby',
+                  message: 'Pull down to refresh sector roster.',
+                )
+              else
+                ...state.nearbyResponders.map(
+                  (r) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: SaaSCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              user?.fullName ?? 'Verified Responder',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
+                      child: Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 18,
+                            backgroundColor: (r.isAvailable ? c.success : c.textSecondary)
+                                .withValues(alpha: 0.14),
+                            child: Icon(
+                              AppIcons.responder,
+                              size: 18,
+                              color: r.isAvailable ? c.success : c.textSecondary,
                             ),
-                            Text(
-                              user?.organization ?? 'Community Volunteer Unit',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey.shade700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Row(
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
+                                Text(
+                                  r.fullName,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textPrimary,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.green.shade100,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: const Text(
-                                    'VERIFIED RESPONDER',
-                                    style: TextStyle(
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.green,
-                                    ),
+                                ),
+                                Text(
+                                  '${r.organization}${r.distanceKm != null ? ' · ${r.distanceKm!.toStringAsFixed(1)} km' : ''}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: c.textSecondary,
                                   ),
                                 ),
                               ],
                             ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  const Divider(),
-                  // On-Call Toggle
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Duty Availability:',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
                           ),
-                          Text(
-                            responderState.isOnCall
-                                ? 'Standing By for Emergency Dispatch'
-                                : 'Off-Duty (Alerts Muted)',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: responderState.isOnCall
-                                  ? Colors.green.shade700
-                                  : Colors.grey,
-                            ),
+                          StatusBadge(
+                            label: r.isAvailable ? 'AVAILABLE' : 'OFF DUTY',
+                            tone: r.isAvailable
+                                ? StatusBadgeTone.success
+                                : StatusBadgeTone.neutral,
+                            compact: true,
                           ),
                         ],
                       ),
-                      Switch(
-                        value: responderState.isOnCall,
-                        activeColor: Colors.green,
-                        onChanged: (val) {
-                          ref
-                              .read(responderNotifierProvider.notifier)
-                              .toggleAvailability(val);
-                        },
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  // Certified Skills Pills
-                  const Text(
-                    'Certified Clinical Skills:',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 6),
-                  const Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      Chip(
-                        avatar: Icon(
-                          Icons.check,
-                          size: 14,
-                          color: Colors.green,
-                        ),
-                        label: Text(
-                          'CPR Certified',
-                          style: TextStyle(fontSize: 10),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      Chip(
-                        avatar: Icon(
-                          Icons.check,
-                          size: 14,
-                          color: Colors.green,
-                        ),
-                        label: Text(
-                          'Bleeding Control',
-                          style: TextStyle(fontSize: 10),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      Chip(
-                        avatar: Icon(
-                          Icons.check,
-                          size: 14,
-                          color: Colors.green,
-                        ),
-                        label: Text(
-                          'AED Operator',
-                          style: TextStyle(fontSize: 10),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      Chip(
-                        avatar: Icon(
-                          Icons.check,
-                          size: 14,
-                          color: Colors.green,
-                        ),
-                        label: Text(
-                          'Spine Immobilization',
-                          style: TextStyle(fontSize: 10),
-                        ),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // INCOMING PROXIMITY ALERT BANNER
-            if (responderState.pendingDispatchAlert != null)
-              _buildIncomingDispatchAlertCard(
-                context,
-                ref,
-                responderState.pendingDispatchAlert!,
-              ),
-
-            // ACTIVE MISSION CARD
-            if (responderState.activeMissionId != null)
-              _buildActiveMissionCard(
-                context,
-                ref,
-                responderState.activeMissionId!,
-              ),
-
-            const SizedBox(height: 16),
-
-            // Nearby Volunteers Network
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Community Volunteer Network:',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
-                Text(
-                  '${responderState.nearbyResponders.length} On Duty',
-                  style: const TextStyle(fontSize: 11, color: Colors.grey),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: responderState.nearbyResponders.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, index) {
-                final resp = responderState.nearbyResponders[index];
-                return _buildResponderTile(context, resp);
-              },
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildIncomingDispatchAlertCard(
+  Widget _buildEmergencyAlertCard(
     BuildContext context,
-    WidgetRef ref,
-    Map<String, dynamic> alert,
+    IncidentModel inc,
+    ResponderNotifier notifier,
   ) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.red.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.red, width: 2),
-      ),
+    final c = context.appColors;
+    return SaaSCard(
+      borderColor: c.danger.withValues(alpha: 0.5),
+      backgroundColor: c.danger.withValues(alpha: 0.05),
+      padding: const EdgeInsets.all(15),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Icon(Icons.warning, color: Colors.red, size: 24),
-              const SizedBox(width: 8),
-              Text(
-                'URGENT: DISPATCH DISPATCH IN PROXIMITY',
-                style: TextStyle(
-                  color: Colors.red.shade900,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
+              StatusBadge(
+                label: inc.source.replaceAll('_', ' '),
+                tone: StatusBadgeTone.danger,
+                icon: AppIcons.alertCritical,
+                compact: true,
               ),
+              StatusBadge.forIncidentStatus(inc.status),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Text(
-            '${alert['category']} • ${alert['distance']}',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            inc.detectionReason,
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              color: c.textPrimary,
+            ),
           ),
           const SizedBox(height: 4),
           Text(
-            'Location: ${alert['location']}',
-            style: const TextStyle(fontSize: 12, color: Colors.black87),
+            'Patient: ${inc.patientName ?? 'Emergency Citizen'}'
+            '${inc.bloodGroup != null ? ' · Blood ${inc.bloodGroup}' : ''}',
+            style: TextStyle(fontSize: 12, color: c.textSecondary),
           ),
-          Text(
-            'Details: ${alert['patient']}',
-            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-          ),
-          const SizedBox(height: 14),
+          if (inc.assignedHospitalName != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Hospital Target: ${inc.assignedHospitalName}',
+              style: TextStyle(fontSize: 12, color: c.blue),
+            ),
+          ],
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.grey.shade800,
-                  ),
-                  onPressed: () {
-                    ref
-                        .read(responderNotifierProvider.notifier)
-                        .declineMission();
-                  },
+                  onPressed: () => _showDeclineDialog(inc.id),
                   child: const Text('Decline'),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green.shade800,
-                    foregroundColor: Colors.white,
-                  ),
-                  icon: const Icon(Icons.check, size: 18),
-                  label: const Text('Accept Mission'),
-                  onPressed: () {
-                    ref
-                        .read(responderNotifierProvider.notifier)
-                        .acceptMission(alert['id'] ?? 'inc-1');
-                  },
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: c.success),
+                  onPressed: () => notifier.claimAssignment(inc.id),
+                  icon: const Icon(Icons.check_rounded, size: 17),
+                  label: const Text('Claim Mission'),
                 ),
               ),
             ],
@@ -379,128 +438,136 @@ class ResponderDashboardScreen extends ConsumerWidget {
 
   Widget _buildActiveMissionCard(
     BuildContext context,
-    WidgetRef ref,
-    String missionId,
+    IncidentModel mission,
+    ResponderNotifier notifier,
+    double? originLat,
+    double? originLng,
   ) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+    final c = context.appColors;
+    final stages = [
+      ('EN_ROUTE', 'En Route'),
+      ('ARRIVED', 'Arrived Scene'),
+      ('ASSISTANCE_STARTED', 'Care Started'),
+      ('COMPLETED', 'Complete & Resolve'),
+    ];
+
+    return SaaSCard(
+      borderColor: c.success,
+      backgroundColor: c.success.withValues(alpha: 0.06),
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.green.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.green.shade700, width: 2),
-      ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
-                children: [
-                  Icon(Icons.directions_run, color: Colors.green, size: 24),
-                  SizedBox(width: 8),
-                  Text(
-                    'ACTIVE ASSIGNMENT: EN ROUTE',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.green,
-                    ),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.green.shade100,
-                  borderRadius: BorderRadius.circular(4),
+              Text(
+                'ACTIVE MISSION',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: c.success,
                 ),
-                child: const Text(
-                  'IN PROGRESS',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.green,
+              ),
+              StatusBadge.forIncidentStatus(mission.status),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            mission.detectionReason,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: c.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Patient: ${mission.patientName ?? 'Verified Citizen'}'
+            '${mission.bloodGroup != null ? ' · Blood ${mission.bloodGroup}' : ''}'
+            '${mission.allergies != null && mission.allergies!.isNotEmpty ? ' · Allergies: ${mission.allergies}' : ''}',
+            style: TextStyle(fontSize: 12, color: c.textSecondary),
+          ),
+          const SizedBox(height: 12),
+
+          Row(
+            children: [
+              if (mission.patientPhone != null &&
+                  mission.patientPhone!.isNotEmpty) ...[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () =>
+                        ExternalLauncherService.dialPhone(mission.patientPhone!),
+                    icon: const Icon(Icons.phone_outlined, size: 16),
+                    label: const Text('Call Patient'),
                   ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () =>
+                      ExternalLauncherService.openOpenStreetMapDirections(
+                        targetLat: mission.latitude,
+                        targetLng: mission.longitude,
+                        originLat: originLat,
+                        originLng: originLng,
+                      ),
+                  icon: const Icon(Icons.directions_outlined, size: 16),
+                  label: const Text('OSM Directions'),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          const Text(
-            'First Responder Scene Protocol:',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 6),
-          const Text('1. Arrive at scene and ensure bystander safety.'),
-          const Text(
-            '2. Check airway, breathing, and maintain neutral neck position.',
-          ),
-          const Text('3. Apply direct pressure to control hemorrhage.'),
-          const Text('4. Provide situation report to incoming ALS ambulance.'),
           const SizedBox(height: 14),
-          ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.green.shade800,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 12),
+
+          Text(
+            'Update Live Mission Pipeline',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: c.textPrimary,
             ),
-            icon: const Icon(Icons.check_circle_outline),
-            label: const Text('Mark Mission Completed & File Report'),
-            onPressed: () {
-              ref.read(responderNotifierProvider.notifier).completeMission();
-            },
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: stages.map((st) {
+              final current =
+                  (mission.responderAcceptanceStatus ?? mission.status)
+                      .toUpperCase() ==
+                  st.$1;
+              return FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: current
+                      ? c.success
+                      : c.surfaceSecondary,
+                  foregroundColor: current ? Colors.white : c.textPrimary,
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                ),
+                onPressed: () => notifier.updateMissionStage(mission.id, st.$1),
+                child: Text(st.$2, style: const TextStyle(fontSize: 12)),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () =>
+                  notifier.updateMissionStage(mission.id, 'UNABLE_TO_ASSIST'),
+              child: Text(
+                'Release / Unable to Assist',
+                style: TextStyle(fontSize: 12, color: c.danger),
+              ),
+            ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildResponderTile(BuildContext context, ResponderModel resp) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: Colors.grey.shade200),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        leading: CircleAvatar(
-          backgroundColor: Colors.green.shade100,
-          child: const Icon(
-            AppIcons.responder,
-            color: Colors.green,
-            size: 20,
-          ),
-        ),
-        title: Text(
-          resp.fullName,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-        ),
-        subtitle: Text(
-          '${resp.organization} • Distance: ${resp.distanceKm ?? 0.3} km',
-          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-        ),
-        trailing: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            color: resp.isAvailable
-                ? Colors.green.shade100
-                : Colors.grey.shade200,
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            resp.isAvailable ? 'AVAILABLE' : 'OFF DUTY',
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.bold,
-              color: resp.isAvailable
-                  ? Colors.green.shade800
-                  : Colors.grey.shade700,
-            ),
-          ),
-        ),
       ),
     );
   }

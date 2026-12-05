@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -8,296 +7,265 @@ import 'package:uuid/uuid.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/constants/vvit_constants.dart';
 import '../core/network/api_client.dart';
-import '../core/storage/local_store.dart';
-import '../core/sync/sync_service.dart';
 import '../models/incident_model.dart';
+import '../models/notification_model.dart';
 import 'auth_provider.dart';
+import 'notification_provider.dart';
 
-final syncServiceProvider = Provider<SyncService>((ref) {
-  final apiClient = ref.watch(apiClientProvider);
-  final localStore = ref.watch(localStoreProvider);
-  return SyncService(apiClient: apiClient, localStore: localStore);
-});
+bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
 
 class EmergencyState {
-  final bool isCountdownActive;
+  final bool isEmergencyActive;
+  final bool isCountingDown;
+  final bool isSubmitting;
   final int countdownSeconds;
+  final String? pendingSource;
+  final String? pendingCategory;
+  final String? pendingReason;
   final IncidentModel? activeIncident;
-  final List<IncidentModel> incidentHistory;
-  final bool isSyncing;
-  final String? statusMessage;
-  final IncidentModel? incomingSmartwatchAlert;
-  final double currentLatitude;
-  final double currentLongitude;
-  final String selectedCategory;
+  final List<IncidentModel> pastIncidents;
+  final List<IncidentModel> allNetworkIncidents;
+  final String? lastError;
 
-  EmergencyState({
-    this.isCountdownActive = false,
-    this.countdownSeconds = 10,
+  const EmergencyState({
+    this.isEmergencyActive = false,
+    this.isCountingDown = false,
+    this.isSubmitting = false,
+    this.countdownSeconds = 5,
+    this.pendingSource,
+    this.pendingCategory,
+    this.pendingReason,
     this.activeIncident,
-    this.incidentHistory = const [],
-    this.isSyncing = false,
-    this.statusMessage,
-    this.incomingSmartwatchAlert,
-    this.currentLatitude = VvitConstants.campusLatitude,
-    this.currentLongitude = VvitConstants.campusLongitude,
-    this.selectedCategory = 'MEDICAL_EMERGENCY',
+    this.pastIncidents = const [],
+    this.allNetworkIncidents = const [],
+    this.lastError,
   });
 
   EmergencyState copyWith({
-    bool? isCountdownActive,
+    bool? isEmergencyActive,
+    bool? isCountingDown,
+    bool? isSubmitting,
     int? countdownSeconds,
+    String? pendingSource,
+    String? pendingCategory,
+    String? pendingReason,
     IncidentModel? activeIncident,
-    bool clearActiveIncident = false,
-    List<IncidentModel>? incidentHistory,
-    bool? isSyncing,
-    String? statusMessage,
-    IncidentModel? incomingSmartwatchAlert,
-    bool clearIncomingAlert = false,
-    double? currentLatitude,
-    double? currentLongitude,
-    String? selectedCategory,
+    List<IncidentModel>? pastIncidents,
+    List<IncidentModel>? allNetworkIncidents,
+    String? lastError,
+    bool clearActive = false,
   }) {
     return EmergencyState(
-      isCountdownActive: isCountdownActive ?? this.isCountdownActive,
+      isEmergencyActive: isEmergencyActive ?? this.isEmergencyActive,
+      isCountingDown: isCountingDown ?? this.isCountingDown,
+      isSubmitting: isSubmitting ?? this.isSubmitting,
       countdownSeconds: countdownSeconds ?? this.countdownSeconds,
-      activeIncident: clearActiveIncident
+      pendingSource: clearActive ? null : (pendingSource ?? this.pendingSource),
+      pendingCategory: clearActive
+          ? null
+          : (pendingCategory ?? this.pendingCategory),
+      pendingReason: clearActive ? null : (pendingReason ?? this.pendingReason),
+      activeIncident: clearActive
           ? null
           : (activeIncident ?? this.activeIncident),
-      incidentHistory: incidentHistory ?? this.incidentHistory,
-      isSyncing: isSyncing ?? this.isSyncing,
-      statusMessage: statusMessage ?? this.statusMessage,
-      incomingSmartwatchAlert: clearIncomingAlert
-          ? null
-          : (incomingSmartwatchAlert ?? this.incomingSmartwatchAlert),
-      currentLatitude: currentLatitude ?? this.currentLatitude,
-      currentLongitude: currentLongitude ?? this.currentLongitude,
-      selectedCategory: selectedCategory ?? this.selectedCategory,
+      pastIncidents: pastIncidents ?? this.pastIncidents,
+      allNetworkIncidents: allNetworkIncidents ?? this.allNetworkIncidents,
+      lastError: lastError,
     );
   }
 }
 
 class EmergencyNotifier extends StateNotifier<EmergencyState> {
-  final ApiClient apiClient;
-  final LocalStore localStore;
-  final SyncService syncService;
-  final bool isAuthenticated;
+  final ApiClient _apiClient;
+  final NotificationNotifier _notifNotifier;
+  final bool Function() _isAuthenticated;
+  final String Function()? _getUserRole;
   Timer? _countdownTimer;
   Timer? _pollTimer;
-  final Set<String> _seenIncidentIds = {};
+  String? _pendingIdempotencyKey;
 
-  EmergencyNotifier({
-    required this.apiClient,
-    required this.localStore,
-    required this.syncService,
-    required this.isAuthenticated,
-  }) : super(EmergencyState()) {
-    _fetchGpsLocation();
-    if (isAuthenticated) {
-      _startLiveMonitoring();
+  static const _channel = MethodChannel('net.vvit.csp.emergency/notifications');
+
+  EmergencyNotifier(
+    this._apiClient,
+    this._notifNotifier,
+    this._isAuthenticated, {
+    String Function()? getUserRole,
+  }) : _getUserRole = getUserRole,
+       super(const EmergencyState()) {
+    if (!_isFlutterTest) {
+      _startPolling();
+      refreshIncidents();
     }
   }
 
-  Future<void> _fetchGpsLocation() async {
-    try {
-      final lastLoc = await localStore.getLastKnownLocation();
-      state = state.copyWith(
-        currentLatitude:
-            (lastLoc['lat'] as num?)?.toDouble() ?? VvitConstants.campusLatitude,
-        currentLongitude:
-            (lastLoc['lng'] as num?)?.toDouble() ??
-            VvitConstants.campusLongitude,
-      );
-
-      if (!kIsWeb) {
-        final bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-        if (!serviceEnabled) return;
-
-        LocationPermission permission = await Geolocator.checkPermission();
-        if (permission == LocationPermission.denied) {
-          permission = await Geolocator.requestPermission();
-          if (permission == LocationPermission.denied) return;
-        }
-        if (permission == LocationPermission.deniedForever) return;
-
-        final pos = await Geolocator.getCurrentPosition(
-          timeLimit: const Duration(seconds: 4),
-        );
-        state = state.copyWith(
-          currentLatitude: pos.latitude,
-          currentLongitude: pos.longitude,
-        );
-        await localStore.saveLastKnownLocation(pos.latitude, pos.longitude);
-      }
-    } catch (_) {
-      // Fallback stays at VVIT Nambur campus coordinates
-    }
-  }
-
-  void setCategory(String category) {
-    state = state.copyWith(selectedCategory: category);
-  }
-
-  void _startLiveMonitoring() {
-    if (!kIsWeb) {
-      try {
-        if (Platform.environment.containsKey('FLUTTER_TEST')) {
-          return;
-        }
-      } catch (_) {}
-    }
-
-    refreshIncidents();
-    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       checkActiveEmergencies();
     });
   }
 
-  Future<void> refreshIncidents() async {
-    final token = await localStore.getToken();
-    if (token == null || token.isEmpty) {
-      if (mounted) state = state.copyWith(isSyncing: false);
-      return;
-    }
-    state = state.copyWith(isSyncing: true);
+  Future<Position?> _fetchLiveGpsPosition() async {
     try {
-      final response = await apiClient.dio.get(ApiEndpoints.emergencies);
-      if (response.statusCode == 200 && response.data is List) {
-        final incidents = (response.data as List)
-            .map((e) => IncidentModel.fromJson(e))
-            .toList();
-        incidents.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-        IncidentModel? latestActive;
-        for (final inc in incidents) {
-          if (inc.status != 'RESOLVED' && inc.status != 'CANCELLED') {
-            latestActive = inc;
-            break;
-          }
-        }
-
-        if (mounted) {
-          state = state.copyWith(
-            incidentHistory: incidents,
-            activeIncident: latestActive,
-            clearActiveIncident: latestActive == null,
-            isSyncing: false,
-          );
-        }
-        return;
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return null;
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
       }
-    } catch (e) {
-      if (mounted) {
-        state = state.copyWith(
-          isSyncing: false,
-          statusMessage: ApiClient.formatError(
-            e,
-            'Unable to refresh live emergencies. Online connection required.',
-          ),
-        );
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return null;
       }
-      return;
-    }
-    if (mounted) {
-      state = state.copyWith(isSyncing: false);
+      return await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 6),
+        ),
+      );
+    } catch (_) {
+      return null;
     }
   }
 
   Future<void> checkActiveEmergencies() async {
-    final token = await localStore.getToken();
-    if (token == null || token.isEmpty) return;
+    if (!_isAuthenticated()) return;
     try {
-      final response = await apiClient.dio.get(ApiEndpoints.activeEmergencies);
-      if (response.statusCode == 200 && response.data is List) {
-        final list = (response.data as List)
-            .map((e) => IncidentModel.fromJson(e))
-            .toList();
-        if (list.isEmpty) return;
-
-        final watchIncidents = list
-            .where(
-              (inc) =>
-                  inc.source == 'ESP32_HARDWARE' ||
-                  inc.source == 'ESP32_TRIAGE' ||
-                  inc.source == 'SMARTWATCH_AUTO' ||
-                  inc.source == 'SMARTWATCH_SOS',
-            )
+      final resp = await _apiClient.dio.get(ApiEndpoints.activeEmergencies);
+      if (resp.data is List && (resp.data as List).isNotEmpty) {
+        final list = (resp.data as List)
+            .map((e) => IncidentModel.fromJson(Map<String, dynamic>.from(e)))
+            .where((i) => i.status != 'RESOLVED' && i.status != 'CANCELLED')
             .toList();
 
-        if (watchIncidents.isNotEmpty) {
-          watchIncidents.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-          final latest = watchIncidents.first;
-
-          if (!_seenIncidentIds.contains(latest.id)) {
-            _seenIncidentIds.add(latest.id);
-            await refreshIncidents();
-
-            try {
-              const channel = MethodChannel(
-                'net.vvit.csp.emergency/notifications',
-              );
-              await channel.invokeMethod('showEmergencyNotification', {
-                'incidentId': latest.id,
-                'detectionReason': latest.detectionReason,
-                'peakAccelG': latest.detectionScore * 3.5,
-              });
-            } catch (_) {}
-
-            if (mounted) {
-              final prefix =
-                  (latest.source == 'ESP32_HARDWARE' ||
-                      latest.source == 'ESP32_TRIAGE')
-                  ? 'ESP32 Hardware Triage Alert'
-                  : 'Automatic Detection Alert';
-              state = state.copyWith(
-                incomingSmartwatchAlert: latest,
-                statusMessage: '$prefix: ${latest.detectionReason}',
-              );
-            }
-          }
+        if (list.isNotEmpty) {
+          final latest = list.first;
+          state = state.copyWith(
+            isEmergencyActive: true,
+            activeIncident: latest,
+            lastError: null,
+          );
+          _notifNotifier.loadForIncident(latest.id);
+        } else if (state.isEmergencyActive && !state.isCountingDown) {
+          state = state.copyWith(isEmergencyActive: false, clearActive: true);
         }
+      } else if (state.isEmergencyActive && !state.isCountingDown) {
+        state = state.copyWith(isEmergencyActive: false, clearActive: true);
       }
     } catch (_) {
-      // Online polling will retry on next interval
+      // Background polling avoids wiping visible dispatch UI on transient timeouts
     }
   }
 
-  void dismissIncomingAlert() {
-    state = state.copyWith(clearIncomingAlert: true);
+  Future<void> refreshIncidents() async {
+    if (!_isAuthenticated()) return;
+    try {
+      final resp = await _apiClient.dio.get(ApiEndpoints.emergencies);
+      if (resp.data is List) {
+        final list = (resp.data as List)
+            .map((e) => IncidentModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+
+        final active = list.where(
+          (i) => i.status != 'RESOLVED' && i.status != 'CANCELLED',
+        );
+
+        state = state.copyWith(
+          pastIncidents: list,
+          isEmergencyActive: active.isNotEmpty,
+          activeIncident: active.isNotEmpty ? active.first : null,
+          clearActive: active.isEmpty,
+          lastError: null,
+        );
+
+        if (active.isNotEmpty) {
+          _notifNotifier.loadForIncident(active.first.id);
+        } else if (list.isNotEmpty) {
+          _notifNotifier.loadForIncident(list.first.id);
+        }
+      }
+
+      // Admin/Staff network-wide overview if permitted
+      final role = _getUserRole?.call() ?? '';
+      if (role == 'ADMIN' || role == 'HOSPITAL_STAFF') {
+        await loadAllIncidents();
+      }
+    } catch (e) {
+      state = state.copyWith(lastError: ApiClient.formatError(e));
+    }
   }
 
+  Future<void> loadAllIncidents() async {
+    if (!_isAuthenticated()) return;
+    try {
+      final resp = await _apiClient.dio.get(ApiEndpoints.allEmergencies);
+      if (resp.data is List) {
+        final list = (resp.data as List)
+            .map((e) => IncidentModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        state = state.copyWith(allNetworkIncidents: list);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> updateIncidentStatus(String incidentId, String newStatus) async {
+    try {
+      final resp = await _apiClient.dio.patch(
+        ApiEndpoints.emergencyStatus(incidentId),
+        queryParameters: {'status': newStatus},
+      );
+      if (resp.statusCode == 200 && resp.data is Map) {
+        final updated = IncidentModel.fromJson(
+          Map<String, dynamic>.from(resp.data),
+        );
+        final updatedNetwork = state.allNetworkIncidents
+            .map((i) => i.id == updated.id ? updated : i)
+            .toList();
+        state = state.copyWith(
+          allNetworkIncidents: updatedNetwork,
+          activeIncident:
+              state.activeIncident?.id == updated.id ? updated : null,
+        );
+        return true;
+      }
+      return false;
+    } catch (e) {
+      state = state.copyWith(lastError: ApiClient.formatError(e));
+      return false;
+    }
+  }
+
+  /// Starts a 5-second safety cancellation window (customizable via [seconds])
+  /// before posting SOS to Spring Boot + Neon PostgreSQL.
   void startEmergencyCountdown({
     required String source,
+    String category = 'MEDICAL_EMERGENCY',
     required String reason,
-    String? category,
-    double score = 1.0,
-    int countdownDuration = 10,
+    int seconds = 5,
+    bool immediate = false,
   }) {
+    if (state.isSubmitting) return;
     _countdownTimer?.cancel();
+    _pendingIdempotencyKey = const Uuid().v4();
 
-    final selectedCat = category ?? state.selectedCategory;
-    final incidentId = const Uuid().v4();
-    final preliminaryIncident = IncidentModel(
-      id: incidentId,
-      source: source,
-      category: selectedCat,
-      status: 'PENDING',
-      latitude: state.currentLatitude,
-      longitude: state.currentLongitude,
-      accuracyMeters: 4.5,
-      detectionReason: reason,
-      detectionScore: score,
-      deliveryStatus: 'Countdown Active (Online)',
-      syncStatus: 'PENDING',
-      idempotencyKey: 'key-$incidentId',
-      createdAt: DateTime.now(),
-    );
+    if (immediate || seconds <= 0) {
+      confirmAndDispatchEmergency(
+        source: source,
+        category: category,
+        reason: reason,
+      );
+      return;
+    }
 
     state = state.copyWith(
-      isCountdownActive: true,
-      countdownSeconds: countdownDuration,
-      activeIncident: preliminaryIncident,
-      statusMessage: 'Emergency countdown started. Tap "I\'M OK" to cancel.',
+      isCountingDown: true,
+      isEmergencyActive: false,
+      countdownSeconds: seconds,
+      pendingSource: source,
+      pendingCategory: category,
+      pendingReason: reason,
+      lastError: null,
     );
 
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -305,94 +273,172 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
         state = state.copyWith(countdownSeconds: state.countdownSeconds - 1);
       } else {
         timer.cancel();
-        state = state.copyWith(isCountdownActive: false, countdownSeconds: 0);
-        if (state.activeIncident != null) {
-          confirmAndDispatchEmergency(state.activeIncident!);
-        }
+        confirmAndDispatchEmergency(
+          source: state.pendingSource ?? source,
+          category: state.pendingCategory ?? category,
+          reason: state.pendingReason ?? reason,
+        );
       }
     });
   }
 
-  Future<void> cancelEmergency() async {
+  /// Immediately commits the SOS incident to Spring Boot + Neon PostgreSQL.
+  /// Never sets `isEmergencyActive = true` unless backend returns HTTP 200/201.
+  Future<bool> confirmAndDispatchEmergency({
+    String? source,
+    String? category,
+    String? reason,
+  }) async {
+    if (state.isSubmitting) return false;
     _countdownTimer?.cancel();
-    final current = state.activeIncident;
-    if (current != null && current.syncStatus == 'SYNCED') {
-      try {
-        await apiClient.dio.post(ApiEndpoints.emergencyCancel(current.id));
-        await refreshIncidents();
-      } catch (_) {}
-    }
-    state = state.copyWith(
-      isCountdownActive: false,
-      countdownSeconds: 10,
-      clearActiveIncident: true,
-      statusMessage: 'Emergency alert cancelled.',
-    );
-  }
 
-  Future<void> confirmAndDispatchEmergency(IncidentModel incident) async {
-    final online = await syncService.isOnline();
-    if (!online) {
-      state = state.copyWith(
-        statusMessage:
-            'Active internet connection is required to dispatch SOS (Online-only mode).',
-        activeIncident: incident.copyWith(
-          status: 'FAILED',
-          deliveryStatus: 'Failed — No Internet Connection',
-          syncStatus: 'FAILED',
-        ),
-      );
-      return;
-    }
+    final effectiveSource = source ?? state.pendingSource ?? 'MOBILE_SOS';
+    final effectiveCategory =
+        category ?? state.pendingCategory ?? 'MEDICAL_EMERGENCY';
+    final effectiveReason =
+        reason ?? state.pendingReason ?? 'Manual Mobile SOS Emergency';
+    final idemKey = _pendingIdempotencyKey ?? const Uuid().v4();
+
+    state = state.copyWith(
+      isCountingDown: false,
+      isSubmitting: true,
+      lastError: null,
+    );
+
+    final pos = await _fetchLiveGpsPosition();
+    final double lat = pos?.latitude ?? VvitConstants.campusLatitude;
+    final double lng = pos?.longitude ?? VvitConstants.campusLongitude;
+    final double acc = pos?.accuracy ?? 50.0;
 
     try {
-      state = state.copyWith(
-        statusMessage:
-            'Dispatching live emergency alert to nearest hospital & responders...',
-        activeIncident: incident.copyWith(deliveryStatus: 'Sending...'),
-      );
-      final response = await apiClient.dio.post(
+      final resp = await _apiClient.dio.post(
         ApiEndpoints.emergencies,
-        data: incident.toJson(),
+        data: {
+          'source': effectiveSource,
+          'category': effectiveCategory,
+          'latitude': lat,
+          'longitude': lng,
+          'accuracyMeters': acc,
+          'detectionReason': effectiveReason,
+          'detectionScore': effectiveSource.contains('AUTO') ? 0.95 : 1.0,
+          'idempotencyKey': idemKey,
+        },
       );
 
-      if ((response.statusCode == 201 || response.statusCode == 200) &&
-          response.data is Map) {
-        final data = Map<String, dynamic>.from(response.data as Map);
-        final updatedIncident = IncidentModel.fromJson(data).copyWith(
-          deliveryStatus: 'Delivered to Live Dispatch Grid',
-          syncStatus: 'SYNCED',
+      if ((resp.statusCode == 200 || resp.statusCode == 201) &&
+          resp.data is Map) {
+        final created = IncidentModel.fromJson(
+          Map<String, dynamic>.from(resp.data),
         );
-
-        await refreshIncidents();
+        _pendingIdempotencyKey = null;
 
         state = state.copyWith(
-          activeIncident: updatedIncident,
-          statusMessage: 'Alert delivered! Live emergency dispatch active.',
+          isSubmitting: false,
+          isEmergencyActive: true,
+          isCountingDown: false,
+          activeIncident: created,
+          pastIncidents: [created, ...state.pastIncidents],
+          lastError: null,
         );
-        return;
+
+        _notifNotifier.addNotification(
+          NotificationModel(
+            id: 'sos-${created.id}',
+            title: 'SOS Confirmed by Cloud Dispatch',
+            message: created.assignedHospitalName != null
+                ? 'Assigned Hospital: ${created.assignedHospitalName}'
+                : 'Incident #${created.id} is live on Neon PostgreSQL.',
+            type: 'EMERGENCY_ALERT',
+            timestamp: DateTime.now(),
+            incidentId: created.id,
+          ),
+        );
+        _notifNotifier.loadForIncident(created.id);
+        return true;
       }
 
       state = state.copyWith(
-        statusMessage: 'Server failed to accept emergency dispatch.',
-        activeIncident: incident.copyWith(
-          deliveryStatus: 'Delivery failed',
-          syncStatus: 'FAILED',
-        ),
+        isSubmitting: false,
+        isEmergencyActive: false,
+        lastError: 'Server did not confirm SOS creation (${resp.statusCode}).',
       );
+      return false;
     } catch (e) {
-      final errMsg = ApiClient.formatError(
-        e,
-        'Unable to reach emergency server. Ensure internet connection and retry.',
-      );
       state = state.copyWith(
-        statusMessage: errMsg,
-        activeIncident: incident.copyWith(
-          deliveryStatus: 'Delivery failed',
-          syncStatus: 'FAILED',
-        ),
+        isSubmitting: false,
+        isEmergencyActive: false,
+        lastError: ApiClient.formatError(e),
       );
+      return false;
     }
+  }
+
+  Future<bool> cancelEmergency() async {
+    _countdownTimer?.cancel();
+    _pendingIdempotencyKey = null;
+
+    if (state.isCountingDown && state.activeIncident == null) {
+      state = const EmergencyState();
+      return true;
+    }
+
+    final current = state.activeIncident;
+    if (current == null) {
+      state = const EmergencyState();
+      return true;
+    }
+
+    try {
+      final resp = await _apiClient.dio.post(
+        ApiEndpoints.emergencyCancel(current.id),
+      );
+      if (resp.statusCode == 200) {
+        await refreshIncidents();
+        state = state.copyWith(
+          isCountingDown: false,
+          isEmergencyActive: false,
+          isSubmitting: false,
+          clearActive: true,
+          lastError: null,
+        );
+        return true;
+      }
+      state = state.copyWith(
+        lastError: 'Failed to cancel active emergency on server.',
+      );
+      return false;
+    } catch (e) {
+      state = state.copyWith(lastError: ApiClient.formatError(e));
+      return false;
+    }
+  }
+
+  Future<void> triggerIncomingSmartwatchAlert({
+    required String incidentId,
+    required String reason,
+    required double peakAccelG,
+  }) async {
+    if (!state.isEmergencyActive && !state.isCountingDown) {
+      startEmergencyCountdown(
+        source: 'SMARTWATCH_AUTO',
+        category: 'ROAD_ACCIDENT',
+        reason: '$reason (${peakAccelG.toStringAsFixed(1)}G)',
+        seconds: 10,
+      );
+      try {
+        await _channel.invokeMethod('showEmergencyNotification', {
+          'incidentId': incidentId,
+          'detectionReason': reason,
+          'peakAccelG': peakAccelG,
+        });
+      } catch (_) {}
+    }
+  }
+
+  Future<void> triggerNativeTestAlert() async {
+    try {
+      await _channel.invokeMethod('triggerTestAccidentNotification');
+    } catch (_) {}
   }
 
   @override
@@ -406,15 +452,12 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
 final emergencyNotifierProvider =
     StateNotifierProvider<EmergencyNotifier, EmergencyState>((ref) {
       final apiClient = ref.watch(apiClientProvider);
-      final localStore = ref.watch(localStoreProvider);
-      final syncService = ref.watch(syncServiceProvider);
-      final isAuthenticated = ref.watch(
-        authNotifierProvider.select((s) => s.isAuthenticated),
-      );
+      final notifNotifier = ref.watch(notificationNotifierProvider.notifier);
+      final authState = ref.watch(authNotifierProvider);
       return EmergencyNotifier(
-        apiClient: apiClient,
-        localStore: localStore,
-        syncService: syncService,
-        isAuthenticated: isAuthenticated,
+        apiClient,
+        notifNotifier,
+        () => authState.status == AuthStatus.authenticated,
+        getUserRole: () => authState.user?.role ?? '',
       );
     });

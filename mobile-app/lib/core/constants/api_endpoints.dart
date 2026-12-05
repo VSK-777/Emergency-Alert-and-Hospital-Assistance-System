@@ -1,5 +1,5 @@
 class ApiEndpoints {
-  // Live Cloud Production Backend on Render
+  // Live Cloud Production Backend on Render (backed by Neon PostgreSQL)
   static const String liveBackendUrl =
       'https://emergency-alert-and-hospital-assistance.onrender.com/api/v1';
 
@@ -19,6 +19,7 @@ class ApiEndpoints {
   // Emergencies
   static String get emergencies => '$baseUrl/emergencies';
   static String get activeEmergencies => '$baseUrl/emergencies/active';
+  static String get allEmergencies => '$baseUrl/emergencies/all';
   static String get emergencyStream => '$baseUrl/emergencies/stream';
   static String get emergenciesStreamTicket =>
       '$baseUrl/emergencies/stream-ticket';
@@ -28,12 +29,19 @@ class ApiEndpoints {
 
   // Hospitals
   static String get hospitals => '$baseUrl/hospitals';
+  static String get hospitalsMy => '$baseUrl/hospitals/my';
   static String hospitalNearby(
     double lat,
     double lng, {
     double radiusKm = 25.0,
   }) => '$baseUrl/hospitals/nearby?lat=$lat&lng=$lng&radiusKm=$radiusKm';
   static String hospitalById(int id) => '$baseUrl/hospitals/$id';
+  static String hospitalEmergencies(int id) =>
+      '$baseUrl/hospitals/$id/emergencies';
+  static String hospitalAcknowledge(int id, String incidentId) =>
+      '$baseUrl/hospitals/$id/emergencies/$incidentId/acknowledge';
+  static String hospitalPreparation(int id, String incidentId) =>
+      '$baseUrl/hospitals/$id/emergencies/$incidentId/preparation';
 
   // Ambulances
   static String get ambulances => '$baseUrl/ambulances';
@@ -43,12 +51,32 @@ class ApiEndpoints {
 
   // Responders
   static String get responders => '$baseUrl/responders';
+  static String get respondersMe => '$baseUrl/responders/me';
+  static String get respondersNearbyEmergencies =>
+      '$baseUrl/responders/nearby-emergencies';
   static String respondersNearby(double lat, double lng) =>
       '$baseUrl/responders?latitude=$lat&longitude=$lng';
   static String get responderAvailability => '$baseUrl/responders/availability';
+  static String responderClaim(String incidentId) =>
+      '$baseUrl/responders/assignments/$incidentId/claim';
+  static String responderMissionStatus(String incidentId) =>
+      '$baseUrl/responders/assignments/$incidentId/status';
+  static String responderDecline(String incidentId) =>
+      '$baseUrl/responders/assignments/$incidentId/decline';
+
+  // Admin & Audit
+  static String get adminStats => '$baseUrl/admin/stats';
+  static String adminVerifyHospital(int id) =>
+      '$baseUrl/admin/hospitals/$id/verify';
+  static String adminVerifyResponder(int id) =>
+      '$baseUrl/admin/responders/$id/verify';
+  static String adminUserStatus(int id) => '$baseUrl/admin/users/$id/status';
+  static String get auditLogs => '$baseUrl/audit-logs';
 
   // Emergency Contacts & Sync
   static String get emergencyContacts => '$baseUrl/emergency-contacts';
+  static String emergencyContactById(int id) =>
+      '$baseUrl/emergency-contacts/$id';
   static String get syncBatch => '$baseUrl/sync';
 
   // Medical Expenses
@@ -71,6 +99,10 @@ class ApiEndpoints {
   static String get deviceClaim => '$baseUrl/devices/claim';
   static String get deviceTelemetry => '$baseUrl/devices/telemetry';
   static String deviceById(String id) => '$baseUrl/devices/$id';
+  static String deviceTelemetryLatest(String id) =>
+      '$baseUrl/devices/$id/telemetry/latest';
+  static String deviceTelemetryHistory(String id) =>
+      '$baseUrl/devices/$id/telemetry/history';
   static String get esp32TelemetryLatest =>
       '$baseUrl/devices/CSP-Triage-V1/telemetry/latest';
   static String get esp32TelemetryHistory =>

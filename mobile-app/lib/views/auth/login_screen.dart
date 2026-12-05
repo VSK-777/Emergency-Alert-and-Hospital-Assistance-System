@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/connectivity_provider.dart';
+import '../../providers/theme_provider.dart';
+import '../../widgets/saas_ui.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -13,8 +16,10 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  bool _obscurePassword = true;
 
   @override
   void dispose() {
@@ -23,214 +28,325 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.dispose();
   }
 
-  void _handleEmailLogin() async {
-    final email = _emailController.text.trim();
-    final password = _passwordController.text;
-    if (email.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter both email address and password.'),
-        ),
-      );
-      return;
-    }
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
 
-    final success = await ref
+    final ok = await ref
         .read(authNotifierProvider.notifier)
-        .login(email, password);
-    if (success && mounted) {
+        .login(_emailController.text.trim(), _passwordController.text);
+    if (ok && mounted) {
       context.go('/home');
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     final authState = ref.watch(authNotifierProvider);
+    final health = ref.watch(backendHealthProvider);
+    final isLoading = authState.status == AuthStatus.loading;
+    final isDark = context.isDarkMode;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Sign In — Emergency System'),
-        elevation: 0,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20.0),
+      body: SafeArea(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header & Branding
-            Center(
-              child: Column(
+            // Top minimal utility bar: Backend status pill + Light/Dark toggle
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  AppIcons.brandLogo(size: 72, withGlow: true),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Emergency Alert and Hospital Assistance System',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.textPrimaryLight,
+                  Flexible(
+                    child: GestureDetector(
+                      onTap: () =>
+                          ref.read(backendHealthProvider.notifier).checkHealth(),
+                      child: StatusBadge(
+                      label: health.isChecking
+                          ? 'CHECKING SERVER'
+                          : !health.hasInternet
+                          ? 'NO INTERNET'
+                          : health.isBackendReachable
+                          ? 'NEON DB ONLINE'
+                          : 'SERVER WAKING UP',
+                      tone: health.isChecking
+                          ? StatusBadgeTone.info
+                          : !health.hasInternet
+                          ? StatusBadgeTone.danger
+                          : health.isBackendReachable
+                          ? StatusBadgeTone.success
+                          : StatusBadgeTone.warning,
+                      icon: health.isBackendReachable
+                          ? AppIcons.alertOnline
+                          : Icons.cloud_sync_outlined,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'VVIT B.Tech CSE Batch 8 • Community Service Project',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondaryLight,
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => ref
+                        .read(themeModeProvider.notifier)
+                        .toggleLightDark(context),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                    ),
+                    icon: Icon(
+                      isDark ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
+                      size: 16,
+                      color: isDark ? c.warning : c.navy,
+                    ),
+                    label: Text(
+                      isDark ? 'Light Mode' : 'Dark Mode',
+                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 24),
 
-            if (authState.errorMessage != null)
-              Container(
-                padding: const EdgeInsets.all(10),
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: Colors.red.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.red.shade200),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      color: Colors.red,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        authState.errorMessage!,
-                        style: const TextStyle(fontSize: 12, color: Colors.red),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-            // Email & Password Form
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _emailController,
-                      decoration: const InputDecoration(
-                        labelText: 'Email Address',
-                        prefixIcon: Icon(Icons.email_outlined),
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.next,
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _passwordController,
-                      decoration: const InputDecoration(
-                        labelText: 'Password',
-                        prefixIcon: Icon(Icons.lock_outline),
-                        border: OutlineInputBorder(),
-                      ),
-                      obscureText: true,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) {
-                        if (!authState.isLoading) _handleEmailLogin();
-                      },
-                    ),
-                    const SizedBox(height: 18),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.emergencyDarkRed,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      icon: authState.isLoading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Icon(Icons.login),
-                      label: Text(
-                        authState.isLoading
-                            ? 'Connecting to Cloud Server...'
-                            : 'Sign In to Emergency Grid',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      onPressed: authState.isLoading ? null : _handleEmailLogin,
-                    ),
-                    if (authState.isLoading) ...[
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Waking cloud server if idle. First request may take up to 30–45s.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.textSecondaryLight,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // Online-Only Mode Indicator
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.blue.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.blue.withValues(alpha: 0.25)),
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.cloud_done, size: 18, color: Colors.blue),
-                  SizedBox(width: 8),
-                  Text(
-                    'Online-Only Mode • Active internet connection required',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            // Centered SaaS Auth Form
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 16,
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const BrandLogoWidget(size: 62),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Emergency Alert',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '& Hospital Assistance System',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: c.cyan,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Every Second Matters. Connected Healthcare. Faster Emergency Response.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: c.textSecondary,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 24),
 
-            // Register Link
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text("Don't have an account?"),
-                TextButton(
-                  onPressed: () {
-                    ref.read(authNotifierProvider.notifier).clearError();
-                    context.push('/register');
-                  },
-                  child: const Text('Register New Account'),
+                        if (!health.hasInternet || !health.isBackendReachable)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: ConnectionStatusBanner(
+                              isChecking: health.isChecking,
+                              hasInternet: health.hasInternet,
+                              isBackendReachable: health.isBackendReachable,
+                              latencyMs: health.latencyMs,
+                              detailMessage: health.detailMessage,
+                              onRetry: () => ref
+                                  .read(backendHealthProvider.notifier)
+                                  .checkHealth(),
+                            ),
+                          ),
+
+                        SaaSCard(
+                          padding: const EdgeInsets.all(22),
+                          child: Form(
+                            key: _formKey,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (authState.errorMessage != null) ...[
+                                  Container(
+                                    padding: const EdgeInsets.all(12),
+                                    margin: const EdgeInsets.only(bottom: 16),
+                                    decoration: BoxDecoration(
+                                      color: c.danger.withValues(alpha: 0.10),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: c.danger.withValues(alpha: 0.35),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.error_outline_rounded,
+                                          size: 18,
+                                          color: c.danger,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            authState.errorMessage!,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: c.danger,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+
+                                Text(
+                                  'Email Address',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                TextFormField(
+                                  controller: _emailController,
+                                  keyboardType: TextInputType.emailAddress,
+                                  textInputAction: TextInputAction.next,
+                                  autocorrect: false,
+                                  decoration: const InputDecoration(
+                                    hintText: 'Enter your registered email',
+                                    prefixIcon: Icon(
+                                      Icons.mail_outline_rounded,
+                                      size: 19,
+                                    ),
+                                  ),
+                                  validator: (val) {
+                                    if (val == null || val.trim().isEmpty) {
+                                      return 'Email address is required.';
+                                    }
+                                    if (!val.contains('@')) {
+                                      return 'Enter a valid email address.';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                                const SizedBox(height: 16),
+
+                                Text(
+                                  'Password',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                TextFormField(
+                                  controller: _passwordController,
+                                  obscureText: _obscurePassword,
+                                  textInputAction: TextInputAction.done,
+                                  onFieldSubmitted: (_) => _submit(),
+                                  decoration: InputDecoration(
+                                    hintText: 'Enter account password',
+                                    prefixIcon: const Icon(
+                                      Icons.lock_outline_rounded,
+                                      size: 19,
+                                    ),
+                                    suffixIcon: IconButton(
+                                      icon: Icon(
+                                        _obscurePassword
+                                            ? Icons.visibility_outlined
+                                            : Icons.visibility_off_outlined,
+                                        size: 19,
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _obscurePassword = !_obscurePassword;
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                  validator: (val) {
+                                    if (val == null || val.isEmpty) {
+                                      return 'Password is required.';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                                const SizedBox(height: 20),
+
+                                SizedBox(
+                                  height: 48,
+                                  child: FilledButton(
+                                    onPressed: isLoading ? null : _submit,
+                                    child: isLoading
+                                        ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : const Text(
+                                            'Sign In to Emergency Grid  →',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+
+                                const SizedBox(height: 16),
+                                Wrap(
+                                  alignment: WrapAlignment.center,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      'New citizen or responder? ',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      onTap: isLoading
+                                          ? null
+                                          : () => context.push('/register'),
+                                      child: Text(
+                                        'Register Profile',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: c.blue,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ],
+              ),
             ),
           ],
         ),

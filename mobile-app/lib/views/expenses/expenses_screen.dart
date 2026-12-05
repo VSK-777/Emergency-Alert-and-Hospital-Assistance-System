@@ -141,18 +141,27 @@ class ExpensesScreen extends ConsumerWidget {
                       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: Colors.red.shade50,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.red.shade200),
+                        color: context.appColors.danger.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: context.appColors.danger.withValues(alpha: 0.35),
+                        ),
                       ),
                       child: Row(
                         children: [
-                          const Icon(Icons.error_outline, color: Colors.red, size: 18),
+                          Icon(
+                            Icons.error_outline,
+                            color: context.appColors.danger,
+                            size: 18,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               expenseState.errorMessage!,
-                              style: const TextStyle(fontSize: 12, color: Colors.red),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: context.appColors.danger,
+                              ),
                             ),
                           ),
                           TextButton(
@@ -170,17 +179,11 @@ class ExpensesScreen extends ConsumerWidget {
                     margin: const EdgeInsets.all(16),
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF1E3C72), Color(0xFF2A5298)],
+                      gradient: LinearGradient(
+                        colors: [context.appColors.navy, const Color(0xFF1A365D)],
                       ),
                       borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.15),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                      border: Border.all(color: context.appColors.border),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
