@@ -161,7 +161,7 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
                         context,
                         '1. Edge',
                         '${sim.accelMagnitudeG.toStringAsFixed(2)}g',
-                        sim.buzzerActive ? c.danger : c.cyan,
+                        isDanger ? c.danger : c.cyan,
                       ),
                       const SizedBox(width: 6),
                       _pipelineMiniCell(
@@ -318,15 +318,15 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
                         ),
                       ),
                       Text(
-                        sim.buzzerActive
-                            ? (sim.fsmState == SimFsmState.countdown
-                                  ? 'Buzzer: ${sim.countdownSec}s'
-                                  : 'Siren Active')
-                            : 'Buzzer Silent',
+                        sim.fsmState == SimFsmState.countdown
+                            ? 'Buzzer: ${sim.countdownSec}s'
+                            : (sim.fsmState == SimFsmState.emergencyAlert
+                                  ? 'Siren Active'
+                                  : 'Buzzer Silent'),
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: sim.buzzerActive ? c.danger : c.textSecondary,
+                          color: isDanger ? c.danger : c.textSecondary,
                         ),
                       ),
                     ],

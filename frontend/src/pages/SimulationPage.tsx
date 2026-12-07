@@ -850,7 +850,12 @@ export const SimulationPage: React.FC = () => {
             <div className="min-w-0">
               <p className="font-bold text-[var(--text-primary)] truncate">1. Edge Hardware (ESP32)</p>
               <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                {accelMag.toFixed(2)}g · Buzzer {buzzerOn ? 'Pulsing' : 'Silent'}
+                {accelMag.toFixed(2)}g · Buzzer{' '}
+                {fsmState === 'COUNTDOWN'
+                  ? 'Pulsing'
+                  : fsmState === 'EMERGENCY_ALERT'
+                  ? 'Siren'
+                  : 'Silent'}
               </p>
             </div>
           </div>
@@ -1066,29 +1071,53 @@ export const SimulationPage: React.FC = () => {
           <div
             className={cn(
               'rounded-xl border p-4 transition-colors',
-              buzzerOn
+              fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT'
                 ? 'border-[#DC2626] bg-rose-50/70 dark:bg-rose-950/35'
                 : 'border-[var(--border-color)] bg-[var(--bg-surface)]'
             )}
           >
             <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
               <span className="font-semibold">Warning Buzzer (GPIO 25)</span>
-              <BellRing className={cn('h-4 w-4', buzzerOn ? 'text-[#DC2626] animate-bounce' : '')} />
+              <span className="inline-flex items-center gap-1.5">
+                {(fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT') && (
+                  <span
+                    className={cn(
+                      'inline-block h-2 w-2 rounded-full',
+                      buzzerOn ? 'bg-[#DC2626]' : 'bg-rose-300/40 dark:bg-rose-900/60'
+                    )}
+                    title={buzzerOn ? 'GPIO 25 HIGH' : 'GPIO 25 LOW'}
+                  />
+                )}
+                <BellRing
+                  className={cn(
+                    'h-4 w-4',
+                    fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT'
+                      ? 'text-[#DC2626]'
+                      : ''
+                  )}
+                />
+              </span>
             </div>
             <p
               className={cn(
                 'mt-1.5 text-xl font-bold font-mono',
-                buzzerOn ? 'text-[#DC2626]' : 'text-[var(--text-primary)]'
+                fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT'
+                  ? 'text-[#DC2626]'
+                  : 'text-[var(--text-primary)]'
               )}
             >
               {fsmState === 'COUNTDOWN'
                 ? `PULSING (${countdownSec}s left)`
-                : buzzerOn
+                : fsmState === 'EMERGENCY_ALERT'
                 ? 'SIREN ACTIVE'
                 : 'SILENT (Standby)'}
             </p>
             <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-              800ms pulse → 250ms rapid beep in final 5s
+              {fsmState === 'EMERGENCY_ALERT'
+                ? '1500ms intermittent emergency siren cadence'
+                : fsmState === 'COUNTDOWN' && countdownSec <= 5
+                ? 'Final 5s rapid warning beep (250ms cadence)'
+                : '800ms pulse → 250ms rapid beep in final 5s'}
             </p>
           </div>
         </div>
