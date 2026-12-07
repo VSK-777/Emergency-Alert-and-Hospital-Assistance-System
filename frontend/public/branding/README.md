@@ -8,7 +8,7 @@ This package defines the cohesive visual identity, color system, typography, edi
 
 ## 1. Visual Concept
 
-The **VitalGuard Pulse Shield** emblem unifies four mission-critical meanings into a single geometric healthcare SaaS mark engineered to scale down clearly to `16 × 16` pixels:
+The **Emergency Alert & Hospital Assistance System Pulse Shield** emblem unifies four mission-critical meanings into a single geometric healthcare SaaS mark engineered to scale down clearly to `16 × 16` pixels:
 
 1. **Architectural Shield Silhouette (`#102A43` & `#1677FF`)**: Conveys clinical protection, reliability, and converging GPS dispatch orientation at the lower shield point.
 2. **Precision Swiss Cross (`#FFFFFF`)**: High-contrast clinical center carved on an `8px` grid for immediate medical recognition across light and dark backgrounds.
@@ -94,7 +94,7 @@ The **VitalGuard Pulse Shield** emblem unifies four mission-critical meanings in
 - **Flutter Bundled Assets (`mobile-app/assets/branding/`, registered in `pubspec.yaml`)**:
   - `logo_mark.png`, `logo_horizontal.png`, `logo_horizontal_dark.png`, `logo_compact.png`
 - **In-App Vector Widgets (`mobile-app/lib/core/theme/`)**:
-  - `AppIcons.brandLogo` / `BrandLogoPainter` renders the matching VitalGuard Pulse Shield mark natively on Canvas; `AppTheme` defines the unified brand colors.
+  - `BrandLogoWidget` / `_BrandLogoPainter` renders the matching Emergency Alert & Hospital Assistance System Pulse Shield mark natively on Canvas; `AppTheme` defines the unified brand colors.
 - **Android Adaptive & Legacy Launchers (`mobile-app/android/app/src/main/res/`)**:
   - Adaptive Background: `drawable/ic_launcher_background.xml` (`#102A43` gradient) + `values/colors.xml`
   - Adaptive Monochrome (Android 13+): `drawable/ic_launcher_monochrome.xml`

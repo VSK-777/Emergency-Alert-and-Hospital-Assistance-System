@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'app_theme.dart';
 
-/// Unified, semantic medical & emergency icon constants for VVIT Emergency Grid.
+/// Unified semantic medical & emergency icon constants for Emergency Alert & Hospital Assistance System.
 class AppIcons {
   AppIcons._();
 
@@ -75,12 +75,12 @@ class BrandLogoWidget extends StatelessWidget {
   }
 }
 
-/// Compact SaaS header lockup matching the web top navigation brand.
-class VitalGuardBrandLockup extends StatelessWidget {
+/// Compact SaaS header lockup matching the web navigation brand.
+class EmergencySystemBrandLockup extends StatelessWidget {
   final double iconSize;
   final bool compact;
 
-  const VitalGuardBrandLockup({
+  const EmergencySystemBrandLockup({
     super.key,
     this.iconSize = 36,
     this.compact = true,

@@ -68,7 +68,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
-        title: const VitalGuardBrandLockup(iconSize: 34, compact: true),
+        title: const EmergencySystemBrandLockup(iconSize: 34, compact: true),
         actions: [
           Stack(
             alignment: Alignment.center,

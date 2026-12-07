@@ -98,7 +98,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Live Emergency Network Map'),
+        title: const Text('Emergency Alert & Hospital Map'),
         actions: [
           if (accidentZones.isNotEmpty)
             IconButton(

@@ -190,11 +190,11 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
                 <BrandIcon variant="container" size="md" />
                 {isExpanded && (
                   <div className="min-w-0">
-                    <p className="text-sm font-bold tracking-tight text-[var(--text-primary)] truncate">
-                      VitalGuard
+                    <p className="text-[13px] font-bold tracking-tight text-[var(--text-primary)] truncate">
+                      Emergency Alert
                     </p>
-                    <p className="text-[11px] font-medium text-[var(--text-secondary)] truncate">
-                      Emergency Network
+                    <p className="text-[11px] font-medium text-[#16B8C8] truncate">
+                      &amp; Hospital Assistance
                     </p>
                   </div>
                 )}
@@ -347,9 +347,13 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
         title={
           <div className="flex items-center gap-2.5">
             <BrandIcon variant="container" size="sm" />
-            <div className="leading-tight">
-              <p className="text-sm font-bold text-[var(--text-primary)]">VitalGuard</p>
-              <p className="text-[10px] text-[var(--text-secondary)]">Emergency Grid</p>
+            <div className="leading-tight min-w-0">
+              <p className="text-[13px] font-bold text-[var(--text-primary)] truncate">
+                Emergency Alert
+              </p>
+              <p className="text-[10px] font-medium text-[#16B8C8] truncate">
+                &amp; Hospital Assistance System
+              </p>
             </div>
           </div>
         }

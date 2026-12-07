@@ -528,7 +528,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     side: BorderSide(color: c.danger.withValues(alpha: 0.45)),
                   ),
                   icon: const Icon(Icons.logout_rounded),
-                  label: const Text('Sign Out of Emergency Grid'),
+                  label: const Text('Sign Out of System'),
                   onPressed: () async {
                     await ref.read(authNotifierProvider.notifier).logout();
                     if (context.mounted) context.go('/login');

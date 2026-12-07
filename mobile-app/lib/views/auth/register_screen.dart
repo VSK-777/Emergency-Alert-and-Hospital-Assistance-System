@@ -123,7 +123,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Emergency Grid Registration',
+                              'Emergency System Registration',
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w800,

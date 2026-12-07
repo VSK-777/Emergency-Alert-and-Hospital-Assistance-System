@@ -205,9 +205,9 @@ void main() {
 
       expect(find.text('Emergency Alert'), findsOneWidget);
       expect(find.text('& Hospital Assistance System'), findsOneWidget);
-      expect(find.textContaining('Sign In to Emergency Grid'), findsOneWidget);
+      expect(find.textContaining('Sign In to System'), findsOneWidget);
 
-      await tester.tap(find.textContaining('Sign In to Emergency Grid'));
+      await tester.tap(find.textContaining('Sign In to System'));
       await tester.pump();
       expect(find.text('Email address is required.'), findsOneWidget);
       expect(find.text('Password is required.'), findsOneWidget);

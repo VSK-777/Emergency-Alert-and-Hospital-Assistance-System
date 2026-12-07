@@ -102,7 +102,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Dispatching SOS to Spring Boot Emergency Grid in ${state.countdownSeconds}s',
+                        'Dispatching SOS alert in ${state.countdownSeconds}s',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 13.5,
@@ -177,7 +177,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                       CircularProgressIndicator(color: c.danger),
                       const SizedBox(height: 16),
                       Text(
-                        'Sending SOS to Cloud Emergency Grid...',
+                        'Sending SOS to Emergency Alert System...',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,

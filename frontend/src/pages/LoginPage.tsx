@@ -154,8 +154,8 @@ export const LoginPage: React.FC = () => {
         <div className="relative z-10 flex items-center gap-3">
           <BrandIcon variant="container" size="lg" />
           <div>
-            <p className="text-sm font-bold tracking-tight text-white">VitalGuard</p>
-            <p className="text-xs text-slate-300">Connected Healthcare & Dispatch Grid</p>
+            <p className="text-sm font-bold tracking-tight text-white">Emergency Alert</p>
+            <p className="text-xs text-cyan-200">&amp; Hospital Assistance System</p>
           </div>
         </div>
 
@@ -215,8 +215,10 @@ export const LoginPage: React.FC = () => {
           <div className="flex lg:hidden items-center gap-2.5">
             <BrandIcon variant="container" size="md" />
             <div className="leading-tight">
-              <p className="text-sm font-bold text-[var(--text-primary)]">VitalGuard</p>
-              <p className="text-[11px] text-[var(--text-secondary)]">Emergency Network</p>
+              <p className="text-sm font-bold text-[var(--text-primary)]">Emergency Alert</p>
+              <p className="text-[11px] font-medium text-[#16B8C8]">
+                &amp; Hospital Assistance System
+              </p>
             </div>
           </div>
           <div className="hidden lg:block" />
@@ -327,7 +329,7 @@ export const LoginPage: React.FC = () => {
                     effectivePortal === 'hospital'
                       ? 'doctor@hospital.org'
                       : effectivePortal === 'admin'
-                        ? 'admin@vitalguard.org'
+                        ? 'admin@vvit.net'
                         : 'citizen@vvit.net'
                   }
                   leftIcon={<Mail className="h-4 w-4" />}
@@ -369,7 +371,7 @@ export const LoginPage: React.FC = () => {
                 isLoading={isLoading}
                 rightIcon={<ArrowRight className="h-4 w-4" />}
               >
-                Sign In to Emergency Grid
+                Sign In to Portal
               </PrimaryButton>
             </form>
 

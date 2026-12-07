@@ -11,7 +11,7 @@ export const QuickActionsBar: React.FC = () => {
   const handleSyncTelemetry = async () => {
     await fetchActiveIncidents();
     addNotification({
-      title: 'Emergency Grid Synchronized',
+      title: 'Emergency Telemetry Synchronized',
       message: 'Active incident queues, hospital ICU telemetry, and responder states refreshed.',
       type: 'sync',
     });
