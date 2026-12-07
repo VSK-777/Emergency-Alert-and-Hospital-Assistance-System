@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { hospitalApi } from '../api/hospitals';
 import { useAuthStore } from '../store/authStore';
+import { useEmergencyStore } from '../store/emergencyStore';
 import type { EmergencyIncident, Hospital } from '../types';
 import { StatCard } from '../components/common/StatCard';
 import { StatusBadge } from '../components/common/Badge';
@@ -47,6 +48,7 @@ const PREP_MILESTONES: Array<{ code: string; label: string }> = [
 
 export const HospitalDashboardPage: React.FC = () => {
   const { user } = useAuthStore();
+  const sseActiveIncidents = useEmergencyStore((s) => s.activeIncidents);
   const [hospital, setHospital] = useState<Hospital | null>(null);
   const [emergencies, setEmergencies] = useState<EmergencyIncident[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<EmergencyIncident | null>(null);
@@ -93,6 +95,12 @@ export const HospitalDashboardPage: React.FC = () => {
     const interval = setInterval(loadHospitalData, 10000);
     return () => clearInterval(interval);
   }, [loadHospitalData]);
+
+  useEffect(() => {
+    if (sseActiveIncidents.length > 0) {
+      loadHospitalData();
+    }
+  }, [sseActiveIncidents, loadHospitalData]);
 
   const handleAcknowledge = async (
     incidentId: string,

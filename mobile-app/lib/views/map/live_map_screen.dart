@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/app_theme.dart';
@@ -9,11 +11,16 @@ import '../../models/hospital_model.dart';
 import '../../models/responder_model.dart';
 import '../../providers/ambulance_provider.dart';
 import '../../providers/connectivity_provider.dart';
+import '../../providers/emergency_provider.dart';
 import '../../providers/hospital_provider.dart';
 import '../../providers/location_provider.dart';
 import '../../providers/responder_provider.dart';
+import '../../providers/simulation_provider.dart';
 import '../../services/external_launcher_service.dart';
+import '../../widgets/accident_zone_map.dart';
 import '../../widgets/saas_ui.dart';
+
+bool get _isFlutterTestMap => Platform.environment.containsKey('FLUTTER_TEST');
 
 class LiveMapScreen extends ConsumerStatefulWidget {
   const LiveMapScreen({super.key});
@@ -24,10 +31,27 @@ class LiveMapScreen extends ConsumerStatefulWidget {
 
 class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
   final MapController _mapController = MapController();
-  double _currentZoom = 12.8;
+  double _currentZoom = 13.4;
+  bool _showAccidentZones = true;
   bool _showHospitals = true;
   bool _showAmbulances = true;
   bool _showResponders = true;
+  String? _lastAutoFocusedZoneId;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (!mounted || _isFlutterTestMap) return;
+      ref.read(emergencyNotifierProvider.notifier).checkActiveEmergencies();
+    });
+  }
+
+  void _focusZone(AccidentZoneEntry zone) {
+    setState(() => _showAccidentZones = true);
+    _currentZoom = 14.2;
+    _mapController.move(zone.point, _currentZoom);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,13 +61,46 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     final hospitalsAsync = ref.watch(hospitalsProvider);
     final ambState = ref.watch(ambulanceNotifierProvider);
     final respState = ref.watch(responderNotifierProvider);
+    final emergState = ref.watch(emergencyNotifierProvider);
+    final simState = ref.watch(simulationNotifierProvider);
+    final simRanked = SimulationNotifier.rankHospitals(
+      simState.selectedSite,
+      hospitalsAsync.valueOrNull,
+    );
+    final accidentZones = collectActiveAccidentZones(
+      emergency: emergState,
+      sim: simState,
+      loc: loc,
+      primarySimHospitalName:
+          simRanked.isNotEmpty ? simRanked.first.hospital.name : null,
+    );
 
-    final center = LatLng(loc.latitude, loc.longitude);
+    if (accidentZones.isEmpty) {
+      _lastAutoFocusedZoneId = null;
+    } else if (_lastAutoFocusedZoneId != accidentZones.first.id) {
+      final zone = accidentZones.first;
+      _lastAutoFocusedZoneId = zone.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _mapController.move(zone.point, 14.2);
+        }
+      });
+    }
+
+    final userPoint = LatLng(loc.latitude, loc.longitude);
+    final initialMapCenter =
+        accidentZones.isNotEmpty ? accidentZones.first.point : userPoint;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Live Emergency Network Map'),
         actions: [
+          if (accidentZones.isNotEmpty)
+            IconButton(
+              tooltip: 'Focus Accident Zone',
+              icon: Icon(Icons.warning_amber_rounded, color: c.danger),
+              onPressed: () => _focusZone(accidentZones.first),
+            ),
           IconButton(
             tooltip: 'Center GPS',
             icon: const Icon(AppIcons.locationGps),
@@ -56,10 +113,11 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
             },
           ),
           IconButton(
-            tooltip: 'Refresh Live Fleet & Hospitals',
+            tooltip: 'Refresh Live Fleet & Incidents',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () {
               ref.invalidate(hospitalsProvider);
+              ref.read(emergencyNotifierProvider.notifier).checkActiveEmergencies();
               ref.read(ambulanceNotifierProvider.notifier).loadAmbulances();
               ref
                   .read(responderNotifierProvider.notifier)
@@ -68,316 +126,407 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
           ),
         ],
       ),
-      body: !health.hasInternet
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: SaaSErrorState(
-                  title: 'Online Map Tiles Unavailable',
-                  message:
-                      'OpenStreetMap live routing and hospital markers require an active internet connection.',
-                  onRetry: () =>
-                      ref.read(backendHealthProvider.notifier).checkHealth(),
+      body: Stack(
+        children: [
+          FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: initialMapCenter,
+              initialZoom: accidentZones.isNotEmpty ? 14.2 : _currentZoom,
+              onPositionChanged: (pos, _) {
+                _currentZoom = pos.zoom;
+              },
+            ),
+            children: [
+              // Online-only OpenStreetMap raster tiles (skipped cleanly under FLUTTER_TEST)
+              if (!_isFlutterTestMap)
+                TileLayer(
+                  urlTemplate:
+                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName:
+                      'net.vvit.csp.emergency_assistance_app',
                 ),
-              ),
-            )
-          : Stack(
-              children: [
-                FlutterMap(
-                  mapController: _mapController,
-                  options: MapOptions(
-                    initialCenter: center,
-                    initialZoom: _currentZoom,
-                    onPositionChanged: (pos, _) {
-                      _currentZoom = pos.zoom;
-                    },
-                  ),
-                  children: [
-                    // Online-only OpenStreetMap raster tiles (no offline cache)
-                    TileLayer(
-                      urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName:
-                          'net.vvit.csp.emergency_assistance_app',
-                    ),
-                    MarkerLayer(
-                      markers: [
-                        // User Live Position Pin
-                        Marker(
-                          point: center,
-                          width: 44,
-                          height: 44,
-                          child: Container(
-                            decoration: BoxDecoration(
-                              color: c.danger,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 2.5),
-                            ),
-                            child: const Icon(
-                              Icons.my_location_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                          ),
-                        ),
-
-                        // Verified Hospitals
-                        if (_showHospitals)
-                          ...?hospitalsAsync.valueOrNull?.map(
-                            (h) => Marker(
-                              point: LatLng(h.latitude, h.longitude),
-                              width: 130,
-                              height: 54,
-                              child: GestureDetector(
-                                onTap: () => _showHospitalSheet(
-                                  context,
-                                  h,
-                                  loc.isGpsLive ? loc.latitude : null,
-                                  loc.isGpsLive ? loc.longitude : null,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: c.navy,
-                                        borderRadius: BorderRadius.circular(5),
-                                      ),
-                                      child: Text(
-                                        h.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Icon(
-                                      AppIcons.hospital,
-                                      color: c.blue,
-                                      size: 24,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-
-                        // Ambulances
-                        if (_showAmbulances)
-                          ...ambState.ambulances.map(
-                            (amb) => Marker(
-                              point: LatLng(amb.latitude, amb.longitude),
-                              width: 100,
-                              height: 48,
-                              child: GestureDetector(
-                                onTap: () => _showAmbulanceSheet(context, amb),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: c.warning,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        amb.registrationNumber,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: c.navy,
-                                          fontSize: 8.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                    Icon(
-                                      AppIcons.ambulance,
-                                      color: c.warning,
-                                      size: 21,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-
-                        // Verified Responders
-                        if (_showResponders)
-                          ...respState.nearbyResponders.map(
-                            (resp) => Marker(
-                              point: LatLng(resp.latitude, resp.longitude),
-                              width: 110,
-                              height: 48,
-                              child: GestureDetector(
-                                onTap: () => _showResponderSheet(context, resp),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: c.success,
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        resp.fullName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 8.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                    Icon(
-                                      AppIcons.responder,
-                                      color: c.success,
-                                      size: 20,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
+              // 500m Perimeter + 120m Impact Core for Active Accident Zones
+              if (_showAccidentZones && accidentZones.isNotEmpty)
+                CircleLayer(
+                  circles: buildAccidentZoneCircles(accidentZones, c.danger),
                 ),
-
-                // Top Interactive Layer Filter Pills
-                Positioned(
-                  top: 10,
-                  left: 12,
-                  right: 12,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _filterPill(
-                          context,
-                          label: 'Hospitals',
-                          icon: AppIcons.hospital,
-                          color: c.blue,
-                          selected: _showHospitals,
-                          onTap: () =>
-                              setState(() => _showHospitals = !_showHospitals),
-                        ),
-                        const SizedBox(width: 8),
-                        _filterPill(
-                          context,
-                          label: 'Ambulances',
-                          icon: AppIcons.ambulance,
-                          color: c.warning,
-                          selected: _showAmbulances,
-                          onTap: () => setState(
-                            () => _showAmbulances = !_showAmbulances,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        _filterPill(
-                          context,
-                          label: 'Responders',
-                          icon: AppIcons.responder,
-                          color: c.success,
-                          selected: _showResponders,
-                          onTap: () => setState(
-                            () => _showResponders = !_showResponders,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Right Zoom Controls
-                Positioned(
-                  right: 12,
-                  bottom: 48,
-                  child: Column(
-                    children: [
-                      FloatingActionButton.small(
-                        heroTag: 'map_zoom_in',
-                        backgroundColor: c.surface,
-                        foregroundColor: c.textPrimary,
-                        onPressed: () {
-                          _currentZoom = (_currentZoom + 1).clamp(4.0, 18.0);
-                          _mapController.move(
-                            _mapController.camera.center,
-                            _currentZoom,
-                          );
-                        },
-                        child: const Icon(Icons.add_rounded),
+              MarkerLayer(
+                markers: [
+                  // User Live Position Pin
+                  Marker(
+                    point: userPoint,
+                    width: 42,
+                    height: 42,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: c.blue,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2.5),
                       ),
-                      const SizedBox(height: 8),
-                      FloatingActionButton.small(
-                        heroTag: 'map_zoom_out',
-                        backgroundColor: c.surface,
-                        foregroundColor: c.textPrimary,
-                        onPressed: () {
-                          _currentZoom = (_currentZoom - 1).clamp(4.0, 18.0);
-                          _mapController.move(
-                            _mapController.camera.center,
-                            _currentZoom,
-                          );
-                        },
-                        child: const Icon(Icons.remove_rounded),
+                      child: const Icon(
+                        Icons.my_location_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+
+                  // Verified Hospitals
+                  if (_showHospitals)
+                    ...?hospitalsAsync.valueOrNull?.map(
+                      (h) => Marker(
+                        point: LatLng(h.latitude, h.longitude),
+                        width: 130,
+                        height: 54,
+                        child: GestureDetector(
+                          onTap: () => _showHospitalSheet(
+                            context,
+                            h,
+                            loc.isGpsLive ? loc.latitude : null,
+                            loc.isGpsLive ? loc.longitude : null,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.navy,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  h.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Icon(
+                                AppIcons.hospital,
+                                color: c.blue,
+                                size: 24,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Ambulances
+                  if (_showAmbulances)
+                    ...ambState.ambulances.map(
+                      (amb) => Marker(
+                        point: LatLng(amb.latitude, amb.longitude),
+                        width: 100,
+                        height: 48,
+                        child: GestureDetector(
+                          onTap: () => _showAmbulanceSheet(context, amb),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.warning,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  amb.registrationNumber,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: c.navy,
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                AppIcons.ambulance,
+                                color: c.warning,
+                                size: 21,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Verified Responders
+                  if (_showResponders)
+                    ...respState.nearbyResponders.map(
+                      (resp) => Marker(
+                        point: LatLng(resp.latitude, resp.longitude),
+                        width: 110,
+                        height: 48,
+                        child: GestureDetector(
+                          onTap: () => _showResponderSheet(context, resp),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.success,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  resp.fullName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 8.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                AppIcons.responder,
+                                color: c.success,
+                                size: 20,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Active Accident Zone Beacons (rendered topmost)
+                  if (_showAccidentZones && accidentZones.isNotEmpty)
+                    ...buildAccidentZoneMarkers(
+                      accidentZones,
+                      c.danger,
+                      onTap: (zone) => _showAccidentZoneSheet(
+                        context,
+                        zone,
+                        loc.isGpsLive ? loc.latitude : null,
+                        loc.isGpsLive ? loc.longitude : null,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+
+          // Top Interactive Layer Filter Pills + Offline / Active Accident Zone Banner
+          Positioned(
+            top: 10,
+            left: 12,
+            right: 12,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      if (accidentZones.isNotEmpty) ...[
+                        _filterPill(
+                          context,
+                          label: 'Accident Zones (${accidentZones.length})',
+                          icon: AppIcons.emergencyBeacon,
+                          color: c.danger,
+                          selected: _showAccidentZones,
+                          onTap: () => setState(
+                            () => _showAccidentZones = !_showAccidentZones,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      _filterPill(
+                        context,
+                        label: 'Hospitals',
+                        icon: AppIcons.hospital,
+                        color: c.blue,
+                        selected: _showHospitals,
+                        onTap: () =>
+                            setState(() => _showHospitals = !_showHospitals),
+                      ),
+                      const SizedBox(width: 8),
+                      _filterPill(
+                        context,
+                        label: 'Ambulances',
+                        icon: AppIcons.ambulance,
+                        color: c.warning,
+                        selected: _showAmbulances,
+                        onTap: () => setState(
+                          () => _showAmbulances = !_showAmbulances,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _filterPill(
+                        context,
+                        label: 'Responders',
+                        icon: AppIcons.responder,
+                        color: c.success,
+                        selected: _showResponders,
+                        onTap: () => setState(
+                          () => _showResponders = !_showResponders,
+                        ),
                       ),
                     ],
                   ),
                 ),
-
-                // Bottom OpenStreetMap Attribution Strip
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 8,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.surface.withValues(alpha: 0.92),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: c.border),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'OpenStreetMap · Online Live Tiles',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: c.textPrimary,
-                          ),
+                if (accidentZones.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Material(
+                    color: c.danger.withValues(alpha: 0.94),
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      onTap: () => _focusZone(accidentZones.first),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
                         ),
-                        Text(
-                          '© OpenStreetMap contributors',
-                          style: TextStyle(fontSize: 9.5, color: c.textSecondary),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.warning_amber_rounded,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'ACCIDENT ZONE ACTIVE (${accidentZones.first.sourceLabel}) · Tap to center',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const Icon(
+                              Icons.my_location_rounded,
+                              color: Colors.white,
+                              size: 15,
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
+                ],
+                if (!health.hasInternet) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.warning.withValues(alpha: 0.94),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Offline Mode — Map tiles paused; live GPS & Accident Zone perimeter remain active.',
+                      style: TextStyle(
+                        color: c.navy,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          // Right Zoom Controls
+          Positioned(
+            right: 12,
+            bottom: 48,
+            child: Column(
+              children: [
+                FloatingActionButton.small(
+                  heroTag: 'map_zoom_in',
+                  backgroundColor: c.surface,
+                  foregroundColor: c.textPrimary,
+                  onPressed: () {
+                    _currentZoom = (_currentZoom + 1).clamp(4.0, 18.0);
+                    _mapController.move(
+                      _mapController.camera.center,
+                      _currentZoom,
+                    );
+                  },
+                  child: const Icon(Icons.add_rounded),
+                ),
+                const SizedBox(height: 8),
+                FloatingActionButton.small(
+                  heroTag: 'map_zoom_out',
+                  backgroundColor: c.surface,
+                  foregroundColor: c.textPrimary,
+                  onPressed: () {
+                    _currentZoom = (_currentZoom - 1).clamp(4.0, 18.0);
+                    _mapController.move(
+                      _mapController.camera.center,
+                      _currentZoom,
+                    );
+                  },
+                  child: const Icon(Icons.remove_rounded),
                 ),
               ],
             ),
+          ),
+
+          // Bottom OpenStreetMap Attribution Strip
+          Positioned(
+            left: 10,
+            right: 10,
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 5,
+              ),
+              decoration: BoxDecoration(
+                color: c.surface.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: c.border),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    health.hasInternet
+                        ? 'OpenStreetMap · Live Accident Zones'
+                        : 'Offline GPS Coordinates Grid',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    '© OpenStreetMap contributors',
+                    style: TextStyle(fontSize: 9.5, color: c.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -421,6 +570,109 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  void _showAccidentZoneSheet(
+    BuildContext context,
+    AccidentZoneEntry zone,
+    double? originLat,
+    double? originLng,
+  ) {
+    final c = context.appColors;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                StatusBadge(
+                  label: 'ACCIDENT ZONE · ${zone.sourceLabel}',
+                  tone: StatusBadgeTone.danger,
+                ),
+                const SizedBox(width: 8),
+                StatusBadge(
+                  label: zone.status,
+                  tone: zone.isCountingDown
+                      ? StatusBadgeTone.warning
+                      : StatusBadgeTone.info,
+                  compact: true,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              zone.reason,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '500m perimeter centered at ${zone.point.latitude.toStringAsFixed(5)}, ${zone.point.longitude.toStringAsFixed(5)}',
+              style: TextStyle(fontSize: 12, color: c.textSecondary),
+            ),
+            if (zone.assignedHospitalName != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Assigned Trauma Desk: ${zone.assignedHospitalName}',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: c.blue,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      context.push(zone.isSimulated ? '/simulation' : '/sos');
+                    },
+                    icon: Icon(
+                      zone.isSimulated
+                          ? Icons.science_outlined
+                          : Icons.sos_rounded,
+                      size: 17,
+                    ),
+                    label: Text(zone.isSimulated ? 'Open Lab' : 'SOS Tracker'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: c.danger),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      ExternalLauncherService.openOpenStreetMapDirections(
+                        targetLat: zone.point.latitude,
+                        targetLng: zone.point.longitude,
+                        originLat: originLat,
+                        originLng: originLng,
+                      );
+                    },
+                    icon: const Icon(Icons.directions_outlined, size: 17),
+                    label: const Text('Navigate'),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

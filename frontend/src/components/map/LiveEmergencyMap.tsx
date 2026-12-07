@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { MapContainer, Marker, Popup, Circle, useMap } from 'react-leaflet';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { MapContainer, Marker, Popup, Circle, Tooltip, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import {
   tileLayerOffline,
@@ -13,9 +13,11 @@ import {
 } from 'leaflet.offline';
 import type { EmergencyIncident, Hospital, Ambulance, Responder } from '../../types';
 import { useEmergencyStore } from '../../store/emergencyStore';
+import { useSimulationStore } from '../../store/simulationStore';
 import { VVIT_CAMPUS } from '../../config/vvitLocation';
 import {
   AlertCircle,
+  AlertTriangle,
   Building2,
   Ambulance as AmbulanceIcon,
   UserCheck,
@@ -23,6 +25,7 @@ import {
   Navigation,
   Crosshair,
   Download,
+  Target,
   Trash2,
   Wifi,
   WifiOff,
@@ -251,6 +254,27 @@ export interface LiveEmergencyMapProps {
   showFilters?: boolean;
 }
 
+const formatZoneSourceLabel = (source?: string): string => {
+  switch (source) {
+    case 'SIMULATION_LAB':
+      return 'LAB SOS';
+    case 'MOBILE_SOS':
+    case 'MOBILE_MANUAL_SOS':
+      return 'PHONE SOS';
+    case 'MANUAL_WEB':
+    case 'MANUAL_SOS':
+      return 'WEB SOS';
+    case 'ESP32_HARDWARE':
+    case 'ESP32_TRIAGE':
+      return 'ESP32 SOS';
+    case 'SMARTWATCH_AUTO':
+    case 'SMARTWATCH_SENSOR':
+      return 'WATCH SOS';
+    default:
+      return source ? source.replace(/_/g, ' ') : 'SOS';
+  }
+};
+
 export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
   incidents,
   hospitals = [],
@@ -264,6 +288,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
   onSelectIncident,
   showFilters = true,
 }) => {
+  const [showAccidentZones, setShowAccidentZones] = useState(true);
   const [showHospitals, setShowHospitals] = useState(true);
   const [showAmbulances, setShowAmbulances] = useState(true);
   const [showResponders, setShowResponders] = useState(true);
@@ -279,12 +304,50 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
 
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<TileLayerOffline | null>(null);
+  const seenIncidentIdsRef = useRef<Set<string>>(new Set());
 
-  const [mapCenter, setMapCenter] = useState<[number, number]>(
-    initialCenter ||
-      (userLocation ? [userLocation.lat, userLocation.lng] : [OSM_TEST_LOCATION.lat, OSM_TEST_LOCATION.lng])
-  );
   const { setSelectedIncident } = useEmergencyStore();
+  const activeSimIncident = useSimulationStore((s) => s.activeSimIncident);
+  const clearActiveSimIncident = useSimulationStore((s) => s.clearActiveSimIncident);
+
+  const visibleIncidents = useMemo(() => {
+    const byId = new Map<string, EmergencyIncident>();
+    for (const inc of incidents) {
+      if (
+        typeof inc.latitude === 'number' &&
+        typeof inc.longitude === 'number' &&
+        !Number.isNaN(inc.latitude) &&
+        !Number.isNaN(inc.longitude) &&
+        inc.status !== 'RESOLVED' &&
+        inc.status !== 'CANCELLED'
+      ) {
+        byId.set(inc.id, inc);
+      }
+    }
+    if (
+      activeSimIncident &&
+      typeof activeSimIncident.latitude === 'number' &&
+      typeof activeSimIncident.longitude === 'number' &&
+      !Number.isNaN(activeSimIncident.latitude) &&
+      !Number.isNaN(activeSimIncident.longitude) &&
+      !byId.has(activeSimIncident.id)
+    ) {
+      byId.set(activeSimIncident.id, activeSimIncident);
+    }
+    return Array.from(byId.values());
+  }, [incidents, activeSimIncident]);
+
+  const [mapCenter, setMapCenter] = useState<[number, number]>(() => {
+    if (visibleIncidents.length > 0) {
+      return [visibleIncidents[0].latitude, visibleIncidents[0].longitude];
+    }
+    if (initialCenter) return initialCenter;
+    if (userLocation) return [userLocation.lat, userLocation.lng];
+    return [OSM_TEST_LOCATION.lat, OSM_TEST_LOCATION.lng];
+  });
+  const [mapZoom, setMapZoom] = useState<number>(
+    visibleIncidents.length > 0 ? Math.max(initialZoom, 14) : initialZoom
+  );
 
   const refreshCachedCount = useCallback(async () => {
     try {
@@ -399,13 +462,36 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     }
   };
 
-  // Synchronize incoming userLocation prop
+  // Synchronize incoming userLocation prop without stealing camera from active SOS zones
   useEffect(() => {
     if (userLocation) {
       setLiveUserLocation(userLocation);
-      setMapCenter([userLocation.lat, userLocation.lng]);
+      if (visibleIncidents.length === 0) {
+        setMapCenter([userLocation.lat, userLocation.lng]);
+      }
     }
-  }, [userLocation]);
+  }, [userLocation, visibleIncidents.length]);
+
+  // Auto-focus map cleanly onto newly triggered Phone / Web / Lab SOS accident zones
+  useEffect(() => {
+    const currentIds = new Set(visibleIncidents.map((i) => i.id));
+    const newlyArrived = visibleIncidents.find((i) => !seenIncidentIdsRef.current.has(i.id));
+    seenIncidentIdsRef.current = currentIds;
+
+    if (newlyArrived) {
+      setShowAccidentZones(true);
+      setMapCenter([newlyArrived.latitude, newlyArrived.longitude]);
+      setMapZoom(Math.max(initialZoom, 14));
+    }
+  }, [visibleIncidents, initialZoom]);
+
+  const handleFocusAccidentZone = useCallback(() => {
+    if (visibleIncidents.length === 0) return;
+    const target = visibleIncidents[0];
+    setShowAccidentZones(true);
+    setMapCenter([target.latitude, target.longitude]);
+    setMapZoom(Math.max(initialZoom, 14));
+  }, [visibleIncidents, initialZoom]);
 
   // Request browser GPS on user demand with VVIT Nambur anchor fallback
   const handleLocateMe = () => {
@@ -504,11 +590,40 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
           </button>
         </div>
 
-        {showFilters && (hospitals.length > 0 || ambulances.length > 0 || responders.length > 0) && (
+        {showFilters &&
+          (visibleIncidents.length > 0 ||
+            hospitals.length > 0 ||
+            ambulances.length > 0 ||
+            responders.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[var(--text-secondary)] hidden sm:inline-flex items-center gap-1 mr-0.5">
               <Layers className="h-3 w-3" />
             </span>
+            {visibleIncidents.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowAccidentZones(!showAccidentZones)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border transition-colors ${
+                    showAccidentZones
+                      ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                      : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  <span>Accident Zones ({visibleIncidents.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFocusAccidentZone}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-[#DC2626] dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/70 transition-colors"
+                  title="Pan map directly to the active accident zone"
+                >
+                  <Target className="h-3 w-3" />
+                  <span>Center Zone</span>
+                </button>
+              </>
+            )}
             {hospitals.length > 0 && (
               <button
                 type="button"
@@ -557,6 +672,33 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
 
       {/* Interactive Map Container */}
       <div style={{ height }} className="relative w-full">
+        {visibleIncidents.length > 0 && (
+          <div className="absolute top-3 right-3 z-[800] flex flex-wrap items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-600/95 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md">
+            <AlertTriangle className="h-3.5 w-3.5 animate-pulse shrink-0" />
+            <span>
+              ACCIDENT ZONE ({visibleIncidents.length}) · {formatZoneSourceLabel(visibleIncidents[0].source)}
+            </span>
+            <button
+              type="button"
+              onClick={handleFocusAccidentZone}
+              className="ml-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px] hover:bg-white/30 transition-colors"
+            >
+              Focus
+            </button>
+            {activeSimIncident &&
+              visibleIncidents.some((inc) => inc.id === activeSimIncident.id) && (
+                <button
+                  type="button"
+                  onClick={clearActiveSimIncident}
+                  className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] hover:bg-black/40 transition-colors"
+                  title="Dismiss simulated lab accident zone"
+                >
+                  Clear Sim
+                </button>
+              )}
+          </div>
+        )}
+
         {/* Offline Cache Notification / Offline Mode Banner */}
         {(cacheStatusMessage || !isOnline) && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-[800] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] shadow-sm">
@@ -575,7 +717,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
           style={{ height: '100%', width: '100%' }}
         >
           <MapResizer />
-          <MapRecenter center={mapCenter} zoom={initialZoom} />
+          <MapRecenter center={mapCenter} zoom={mapZoom} />
 
           {/* IndexedDB Offline Tile Layer + Offline Vector Coordinate Grid Fallback */}
           <OfflineOsmTileLayer url={OSM_TILE_ENDPOINT} onReady={handleTileLayerReady} />
@@ -620,10 +762,9 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
             </>
           )}
 
-          {/* Distinct Red Markers for Active Emergency Incidents */}
-          {incidents
-            .filter((i) => i.latitude && i.longitude)
-            .map((incident) => (
+          {/* Distinct Red 500m Perimeter + 140m Impact Core + Labeled Beacon for Accident Zones */}
+          {showAccidentZones &&
+            visibleIncidents.map((incident) => (
               <React.Fragment key={incident.id}>
                 {/* 500-meter Emergency Perimeter Response Radius */}
                 <Circle
@@ -632,15 +773,27 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                   pathOptions={{
                     color: '#DC2626',
                     fillColor: '#DC2626',
-                    fillOpacity: 0.15,
-                    weight: 1.5,
-                    dashArray: '4, 4',
+                    fillOpacity: 0.18,
+                    weight: 2.5,
+                    dashArray: '8, 5',
+                  }}
+                />
+                {/* 140-meter High-Priority Impact Core */}
+                <Circle
+                  center={[incident.latitude, incident.longitude]}
+                  radius={140}
+                  pathOptions={{
+                    color: '#991B1B',
+                    fillColor: '#EF4444',
+                    fillOpacity: 0.34,
+                    weight: 2,
                   }}
                 />
 
                 <Marker
                   position={[incident.latitude, incident.longitude]}
                   icon={emergencyIcon}
+                  zIndexOffset={1200}
                   eventHandlers={{
                     click: () => {
                       if (onSelectIncident) onSelectIncident(incident);
@@ -648,12 +801,20 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                     },
                   }}
                 >
+                  <Tooltip
+                    permanent
+                    direction="top"
+                    offset={[0, -18]}
+                    className="!rounded-full !border !border-white !bg-[#DC2626] !px-2 !py-0.5 !text-[10px] !font-extrabold !tracking-wide !text-white !shadow-md"
+                  >
+                    ACCIDENT ZONE · {formatZoneSourceLabel(incident.source)}
+                  </Tooltip>
                   <Popup>
-                    <div className="p-1.5 space-y-2 text-xs min-w-[180px]">
+                    <div className="p-1.5 space-y-2 text-xs min-w-[190px]">
                       <div className="flex items-center justify-between border-b pb-1.5 gap-2">
                         <span className="font-bold text-red-600 uppercase flex items-center gap-1">
                           <AlertCircle className="h-3.5 w-3.5" />
-                          {incident.source || 'EMERGENCY ALERT'}
+                          {formatZoneSourceLabel(incident.source)}
                         </span>
                         <span className="text-[10px] font-mono text-slate-500">
                           {new Date(incident.createdAt).toLocaleTimeString([], {
@@ -676,16 +837,18 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                           Hospital: {incident.assignedHospitalName}
                         </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (onSelectIncident) onSelectIncident(incident);
-                          else setSelectedIncident(incident);
-                        }}
-                        className="w-full mt-2 rounded-lg bg-red-600 py-1 text-center font-bold text-white hover:bg-red-700 transition-colors"
-                      >
-                        Open Incident Details
-                      </button>
+                      {incident.source !== 'SIMULATION_LAB' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onSelectIncident) onSelectIncident(incident);
+                            else setSelectedIncident(incident);
+                          }}
+                          className="w-full mt-2 rounded-lg bg-red-600 py-1 text-center font-bold text-white hover:bg-red-700 transition-colors"
+                        >
+                          Open Incident Details
+                        </button>
+                      )}
                     </div>
                   </Popup>
                 </Marker>

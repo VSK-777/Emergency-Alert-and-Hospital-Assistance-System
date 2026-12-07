@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import '../../core/theme/app_theme.dart';
 import '../../providers/hospital_provider.dart';
 import '../../providers/simulation_provider.dart';
+import '../../widgets/accident_zone_map.dart';
 import '../../widgets/saas_ui.dart';
 
 class SimulationScreen extends ConsumerStatefulWidget {
@@ -441,6 +444,30 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
                         .setLinkMode(SimNetworkLinkMode.deadZoneOffline),
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SaaSCard(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SectionHeader(
+                title: 'Accident Zone Spatial Map',
+                subtitle: '500m emergency perimeter for active lab SOS',
+              ),
+              const SizedBox(height: 8),
+              EmbeddedAccidentZoneMap(
+                center: LatLng(sim.selectedSite.lat, sim.selectedSite.lng),
+                activeZone: buildSimAccidentZoneEntry(
+                  sim,
+                  primarySimHospitalName: primaryHospital?.hospital.name,
+                ),
+                hospitals: rankedHospitals.map((m) => m.hospital).toList(),
+                height: 205,
+                onOpenFullMap: () => context.push('/map'),
               ),
             ],
           ),

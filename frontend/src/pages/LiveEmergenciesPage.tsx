@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, Radio, RefreshCw } from 'lucide-react';
+import { Eye, MapPin, Radio, RefreshCw } from 'lucide-react';
 import { useEmergencyStore } from '../store/emergencyStore';
 import { useAuthStore } from '../store/authStore';
 import { StatusBadge } from '../components/common/Badge';
+import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
 import { EmergencyDetailModal } from '../components/emergencies/EmergencyDetailModal';
 import type { EmergencyIncident } from '../types';
 import {
@@ -24,7 +25,9 @@ const SOURCE_TABS = [
 
 export const LiveEmergenciesPage: React.FC = () => {
   const {
+    activeIncidents,
     allIncidents,
+    fetchActiveIncidents,
     fetchAllIncidents,
     selectedIncident,
     setSelectedIncident,
@@ -39,10 +42,24 @@ export const LiveEmergenciesPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
+    fetchActiveIncidents();
     fetchAllIncidents();
-    const interval = setInterval(fetchAllIncidents, 8000);
+    const interval = setInterval(() => {
+      fetchActiveIncidents();
+      fetchAllIncidents();
+    }, 8000);
     return () => clearInterval(interval);
-  }, [fetchAllIncidents]);
+  }, [fetchActiveIncidents, fetchAllIncidents]);
+
+  const ongoingMapIncidents = [
+    ...activeIncidents,
+    ...allIncidents.filter(
+      (inc) =>
+        inc.status !== 'RESOLVED' &&
+        inc.status !== 'CANCELLED' &&
+        !activeIncidents.some((a) => a.id === inc.id)
+    ),
+  ];
 
   const filteredIncidents = allIncidents.filter((inc) => {
     const matchesStatus = statusFilter === 'ALL' || inc.status === statusFilter;
@@ -200,6 +217,26 @@ export const LiveEmergenciesPage: React.FC = () => {
           </SecondaryButton>
         }
       />
+
+      {/* Live Accident Zones Spatial View */}
+      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-[#DC2626]" />
+              Live Accident Zones Map
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Real-time 500m emergency perimeter across active Phone SOS, Web SOS, ESP32, and Lab triggers.
+            </p>
+          </div>
+        </div>
+        <LiveEmergencyMap
+          incidents={ongoingMapIncidents}
+          height="320px"
+          onSelectIncident={(inc) => setSelectedIncident(inc)}
+        />
+      </section>
 
       {/* Search & Filter Toolbar */}
       <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 space-y-3">

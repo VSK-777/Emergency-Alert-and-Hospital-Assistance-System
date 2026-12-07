@@ -12,8 +12,10 @@ import {
 } from 'lucide-react';
 import { responderApi } from '../api/responders';
 import { useAuthStore } from '../store/authStore';
+import { useEmergencyStore } from '../store/emergencyStore';
 import type { EmergencyIncident, Responder } from '../types';
 import { StatusBadge } from '../components/common/Badge';
+import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
 import { VVIT_CAMPUS } from '../config/vvitLocation';
 import {
   buttonClasses,
@@ -36,6 +38,7 @@ const MISSION_STAGES = [
 
 export const ResponderDashboardPage: React.FC = () => {
   const { user } = useAuthStore();
+  const sseActiveIncidents = useEmergencyStore((s) => s.activeIncidents);
   const [responder, setResponder] = useState<Responder | null>(null);
   const [activeAssignment, setActiveAssignment] = useState<EmergencyIncident | null>(null);
   const [nearbyAlerts, setNearbyAlerts] = useState<EmergencyIncident[]>([]);
@@ -70,6 +73,12 @@ export const ResponderDashboardPage: React.FC = () => {
     const interval = setInterval(fetchResponderData, 10000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (sseActiveIncidents.length > 0) {
+      fetchResponderData();
+    }
+  }, [sseActiveIncidents]);
 
   const handleToggleAvailability = async () => {
     const nextState = !isAvailable;
@@ -339,6 +348,30 @@ export const ResponderDashboardPage: React.FC = () => {
           </div>
         </EmergencyAlertBanner>
       )}
+
+      {/* Live Accident Zone & Nearby Alerts Map */}
+      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-[#DC2626]" />
+              Live Accident Zones &amp; Responder Navigation Map
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              500m emergency perimeter highlights active SOS locations triggered via phone, web, or lab.
+            </p>
+          </div>
+        </div>
+        <LiveEmergencyMap
+          incidents={[...(activeAssignment ? [activeAssignment] : []), ...nearbyAlerts]}
+          userLocation={
+            responder?.latitude && responder?.longitude
+              ? { lat: responder.latitude, lng: responder.longitude }
+              : { lat: VVIT_CAMPUS.lat, lng: VVIT_CAMPUS.lng }
+          }
+          height="320px"
+        />
+      </section>
 
       {/* Nearby Emergency Dispatch Queue */}
       <section className="space-y-3.5">

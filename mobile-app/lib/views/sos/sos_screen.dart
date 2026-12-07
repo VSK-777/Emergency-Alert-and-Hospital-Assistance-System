@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/connectivity_provider.dart';
 import '../../providers/emergency_provider.dart';
+import '../../providers/hospital_provider.dart';
 import '../../providers/location_provider.dart';
+import '../../widgets/accident_zone_map.dart';
 import '../../widgets/saas_ui.dart';
 
 class SosScreen extends ConsumerStatefulWidget {
@@ -32,6 +35,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
     final state = ref.watch(emergencyNotifierProvider);
     final health = ref.watch(backendHealthProvider);
     final loc = ref.watch(locationNotifierProvider);
+    final hospitals = ref.watch(hospitalsProvider).valueOrNull ?? const [];
     final notifier = ref.read(emergencyNotifierProvider.notifier);
 
     return Scaffold(
@@ -135,6 +139,26 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 14),
+                      EmbeddedAccidentZoneMap(
+                        center: LatLng(loc.latitude, loc.longitude),
+                        activeZone: AccidentZoneEntry(
+                          id: 'pending-sos-countdown',
+                          point: LatLng(loc.latitude, loc.longitude),
+                          sourceCode: state.pendingSource ?? 'MOBILE_SOS',
+                          sourceLabel: formatAccidentZoneSourceLabel(
+                            state.pendingSource ?? 'MOBILE_SOS',
+                          ),
+                          status: 'COUNTDOWN (${state.countdownSeconds}s)',
+                          reason:
+                              state.pendingReason ?? 'Phone SOS Countdown Active',
+                          isCountingDown: true,
+                          countdownSeconds: state.countdownSeconds,
+                        ),
+                        hospitals: hospitals,
+                        height: 190,
+                        onOpenFullMap: () => context.push('/map'),
                       ),
                     ],
                   ),
@@ -320,6 +344,14 @@ class _SosScreenState extends ConsumerState<SosScreen> {
               ),
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+        EmbeddedAccidentZoneMap(
+          center: LatLng(incident.latitude, incident.longitude),
+          activeZone: buildIncidentAccidentZoneEntry(incident),
+          hospitals: ref.watch(hospitalsProvider).valueOrNull ?? const [],
+          height: 205,
+          onOpenFullMap: () => context.push('/map'),
         ),
         const SizedBox(height: 12),
 

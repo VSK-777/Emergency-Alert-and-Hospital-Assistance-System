@@ -23,6 +23,7 @@ class EmergencyState {
   final String? pendingCategory;
   final String? pendingReason;
   final IncidentModel? activeIncident;
+  final List<IncidentModel> activeNetworkIncidents;
   final List<IncidentModel> pastIncidents;
   final List<IncidentModel> allNetworkIncidents;
   final String? lastError;
@@ -36,6 +37,7 @@ class EmergencyState {
     this.pendingCategory,
     this.pendingReason,
     this.activeIncident,
+    this.activeNetworkIncidents = const [],
     this.pastIncidents = const [],
     this.allNetworkIncidents = const [],
     this.lastError,
@@ -50,6 +52,7 @@ class EmergencyState {
     String? pendingCategory,
     String? pendingReason,
     IncidentModel? activeIncident,
+    List<IncidentModel>? activeNetworkIncidents,
     List<IncidentModel>? pastIncidents,
     List<IncidentModel>? allNetworkIncidents,
     String? lastError,
@@ -68,6 +71,8 @@ class EmergencyState {
       activeIncident: clearActive
           ? null
           : (activeIncident ?? this.activeIncident),
+      activeNetworkIncidents:
+          activeNetworkIncidents ?? this.activeNetworkIncidents,
       pastIncidents: pastIncidents ?? this.pastIncidents,
       allNetworkIncidents: allNetworkIncidents ?? this.allNetworkIncidents,
       lastError: lastError,
@@ -146,14 +151,23 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
           state = state.copyWith(
             isEmergencyActive: true,
             activeIncident: latest,
+            activeNetworkIncidents: list,
             lastError: null,
           );
           _notifNotifier.loadForIncident(latest.id);
         } else if (state.isEmergencyActive && !state.isCountingDown) {
-          state = state.copyWith(isEmergencyActive: false, clearActive: true);
+          state = state.copyWith(
+            isEmergencyActive: false,
+            activeNetworkIncidents: const [],
+            clearActive: true,
+          );
         }
       } else if (state.isEmergencyActive && !state.isCountingDown) {
-        state = state.copyWith(isEmergencyActive: false, clearActive: true);
+        state = state.copyWith(
+          isEmergencyActive: false,
+          activeNetworkIncidents: const [],
+          clearActive: true,
+        );
       }
     } catch (_) {
       // Background polling avoids wiping visible dispatch UI on transient timeouts
@@ -177,6 +191,7 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
           pastIncidents: list,
           isEmergencyActive: active.isNotEmpty,
           activeIncident: active.isNotEmpty ? active.first : null,
+          activeNetworkIncidents: active.toList(),
           clearActive: active.isEmpty,
           lastError: null,
         );
@@ -360,6 +375,10 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
           isEmergencyActive: true,
           isCountingDown: false,
           activeIncident: created,
+          activeNetworkIncidents: [
+            created,
+            ...state.activeNetworkIncidents.where((i) => i.id != created.id),
+          ],
           pastIncidents: [created, ...state.pastIncidents],
           lastError: null,
         );
@@ -421,6 +440,7 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
           isCountingDown: false,
           isEmergencyActive: false,
           isSubmitting: false,
+          activeNetworkIncidents: const [],
           clearActive: true,
           lastError: null,
         );

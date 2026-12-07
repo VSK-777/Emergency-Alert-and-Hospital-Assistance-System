@@ -53,7 +53,8 @@ export type IncidentSource =
   | 'SMARTWATCH_AUTO' 
   | 'MOBILE_SOS' 
   | 'MANUAL_WEB' 
-  | 'FALL_DETECTION';
+  | 'FALL_DETECTION'
+  | 'SIMULATION_LAB';
 
 export interface EmergencyContact {
   id: number;

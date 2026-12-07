@@ -23,7 +23,7 @@ export const CSP_SIM_CONSTANTS = {
   IMMOBILITY_ABORT_DELTA_G: 0.35 * 2.5, // 0.875g
   IMPACT_CAPTURE_MS: 400,
   IMMOBILITY_DURATION_MS: 3000,
-  COUNTDOWN_DURATION_MS: 15000,
+  COUNTDOWN_DURATION_MS: 10000,
   CANCELLED_DWELL_MS: 3000,
   SENSOR_POLL_HZ: 20,
   SENSOR_POLL_MS: 50,
@@ -213,7 +213,7 @@ export function getPlainEnglishStatus(
       return {
         headline: `Checking 3.0s Post-Impact Stillness (${opts.progressPct}%)`,
         detail:
-          'If no movement (> 0.875g delta) occurs for 3 seconds, the 15s warning buzzer will start. Any movement auto-cancels.',
+          'If no movement (> 0.875g delta) occurs for 3 seconds, the 10s warning buzzer will start. Any movement auto-cancels.',
       };
     case 'COUNTDOWN':
       return {

@@ -16,7 +16,7 @@ test('CSP simulation constants match Group Documentation.pdf Table 3.7', () => {
   assert.equal(CSP_SIM_CONSTANTS.DEVICE_NAME, 'CSP-Triage-V1');
   assert.equal(CSP_SIM_CONSTANTS.IMPACT_THRESHOLD_G, 3.2);
   assert.equal(CSP_SIM_CONSTANTS.IMMOBILITY_DURATION_MS, 3000);
-  assert.equal(CSP_SIM_CONSTANTS.COUNTDOWN_DURATION_MS, 15000);
+  assert.equal(CSP_SIM_CONSTANTS.COUNTDOWN_DURATION_MS, 10000);
   assert.equal(CSP_SIM_CONSTANTS.OFFLINE_BUFFER_CAPACITY, 10);
 });
 
@@ -31,7 +31,7 @@ test('20-byte TelemetryPacket (0xAA) and 19-byte EmergencyPacket (0xEE) encode v
     accelY: -0.02,
     accelZ: 0.99,
     accelMagnitude: 1.0,
-    countdownSec: 12,
+    countdownSec: 8,
     seqNum: 42,
   });
   assert.equal(telem.bytes.length, 20);
@@ -45,7 +45,7 @@ test('20-byte TelemetryPacket (0xAA) and 19-byte EmergencyPacket (0xEE) encode v
     eventId: 1005,
     eventState: 'EMERGENCY_ALERT',
     peakAccelG: 3.85,
-    stillnessSec: 15.0,
+    stillnessSec: 10.0,
     hrAtEvent: 124,
     spo2AtEvent: 94,
     uptimeSec: 120,
@@ -60,7 +60,7 @@ test('20-byte TelemetryPacket (0xAA) and 19-byte EmergencyPacket (0xEE) encode v
 
 test('Buzzer cadence accelerates from 800ms to 250ms in final 5 seconds and 1500ms in alert', () => {
   assert.equal(getBuzzerCadenceMs('NORMAL_MONITORING', 0), null);
-  assert.equal(getBuzzerCadenceMs('COUNTDOWN', 10), 800);
+  assert.equal(getBuzzerCadenceMs('COUNTDOWN', 8), 800);
   assert.equal(getBuzzerCadenceMs('COUNTDOWN', 5), 250);
   assert.equal(getBuzzerCadenceMs('EMERGENCY_ALERT', 0), 1500);
 });

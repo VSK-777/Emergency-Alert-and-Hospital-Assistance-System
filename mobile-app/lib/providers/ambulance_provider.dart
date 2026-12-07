@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/network/api_client.dart';
@@ -37,12 +38,16 @@ class AmbulanceState {
   }
 }
 
+bool get _isFlutterTestAmb => Platform.environment.containsKey('FLUTTER_TEST');
+
 class AmbulanceNotifier extends StateNotifier<AmbulanceState> {
   final ApiClient apiClient;
 
   AmbulanceNotifier({required this.apiClient})
-    : super(AmbulanceState(isLoading: true)) {
-    loadAmbulances();
+    : super(AmbulanceState(isLoading: !_isFlutterTestAmb)) {
+    if (!_isFlutterTestAmb) {
+      loadAmbulances();
+    }
   }
 
   Future<void> loadAmbulances() async {

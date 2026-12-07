@@ -439,7 +439,7 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
         buzzerActive: true,
         lastTelemetryAt: eventTime,
         lastTelemetryLog:
-            'ESP32 COUNTDOWN #${event.eventId}: Impact ${event.peakAccelG.toStringAsFixed(2)}G. Cancel on GPIO 33 or phone within 15s.',
+            'ESP32 COUNTDOWN #${event.eventId}: Impact ${event.peakAccelG.toStringAsFixed(2)}G. Cancel on GPIO 33 or phone within 10s.',
       );
 
       ref.read(emergencyNotifierProvider.notifier).startEmergencyCountdown(
@@ -447,7 +447,7 @@ class HardwareTriageNotifier extends StateNotifier<HardwareTriageState> {
             category: 'ROAD_ACCIDENT',
             reason:
                 'ESP32 Trauma Impact (${event.peakAccelG.toStringAsFixed(1)}G) + stillness detected.',
-            seconds: 15,
+            seconds: 10,
             idempotencyKey: 'esp32-$targetDevId-evt-${event.eventId}',
             deviceIdentifier: targetDevId,
             detectionEvent: detectionEvent,

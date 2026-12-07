@@ -90,7 +90,7 @@ typedef struct {
     int16_t  accel_y;         // 0.01 m/s^2 (int16 LE)
     int16_t  accel_z;         // 0.01 m/s^2 (int16 LE)
     uint16_t accel_magnitude; // 0.01 g or 0.01 m/s^2 (uint16 LE)
-    uint16_t countdown_sec;   // Seconds remaining in countdown (15..0)
+    uint16_t countdown_sec;   // Seconds remaining in countdown (10..0)
     uint8_t  seq_num;         // Rolling sequence 0..255
     uint8_t  checksum;        // XOR checksum of bytes 0..18
 } TelemetryPacket;
@@ -144,7 +144,7 @@ unsigned long last_sensor_probe_time = 0;
 const float IMPACT_THRESHOLD_G = 3.2f;       // Trigger candidate if |A| > 3.2g
 const float IMMOBILITY_MAX_VARIANCE_G = 0.35f;// Motion delta below this indicates stillness
 const unsigned long IMMOBILITY_DURATION_MS = 3000; // 3 seconds stillness required
-const unsigned long COUNTDOWN_DURATION_MS = 15000; // 15-second emergency countdown
+const unsigned long COUNTDOWN_DURATION_MS = 10000; // 10-second emergency countdown
 
 unsigned long state_enter_time = 0;
 unsigned long last_telemetry_time = 0;
@@ -622,10 +622,10 @@ void setAccidentState(AccidentState new_state) {
     Serial.printf("[STATE] Transitioned to State %d\n", new_state);
 
     if (new_state == STATE_COUNTDOWN) {
-        countdown_remaining_sec = 15;
+        countdown_remaining_sec = 10;
         sendEmergencyNotification(STATE_COUNTDOWN, peak_accel_g, 3);
     } else if (new_state == STATE_EMERGENCY_ALERT) {
-        sendEmergencyNotification(STATE_EMERGENCY_ALERT, peak_accel_g, 15);
+        sendEmergencyNotification(STATE_EMERGENCY_ALERT, peak_accel_g, 10);
     } else if (new_state == STATE_CANCELLED) {
         digitalWrite(PIN_BUZZER, LOW);
         buzzer_state = false;
@@ -671,7 +671,7 @@ void updateAccidentStateMachine() {
             }
 
             if (time_in_state >= IMMOBILITY_DURATION_MS) {
-                Serial.println("[DETECTION] Prolonged immobility confirmed! Starting 15s countdown.");
+                Serial.println("[DETECTION] Prolonged immobility confirmed! Starting 10s countdown.");
                 setAccidentState(STATE_COUNTDOWN);
             }
             break;

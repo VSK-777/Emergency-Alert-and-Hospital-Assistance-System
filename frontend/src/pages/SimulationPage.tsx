@@ -37,8 +37,10 @@ import {
   YAxis,
 } from 'recharts';
 import { hospitalApi } from '../api/hospitals';
-import type { Hospital } from '../types';
+import type { EmergencyIncident, Hospital } from '../types';
 import { VVIT_NEARBY_HOSPITALS } from '../config/vvitLocation';
+import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
+import { useSimulationStore } from '../store/simulationStore';
 import { PageHeader, PrimaryButton, SecondaryButton } from '../components/ui';
 import { cn } from '../utils/cn';
 import {
@@ -75,7 +77,7 @@ const FSM_PIPELINE_STEPS: Array<{
   { state: 'NORMAL_MONITORING', code: 0, title: 'Normal', rule: '|A| < 3.20g (20 Hz)' },
   { state: 'IMPACT_CANDIDATE', code: 1, title: 'Impact', rule: '400 ms Peak Track' },
   { state: 'IMMOBILITY_CHECK', code: 2, title: 'Stillness', rule: '3.0s Δ ≤ 0.875g' },
-  { state: 'COUNTDOWN', code: 3, title: 'Countdown', rule: '15s Buzzer Window' },
+  { state: 'COUNTDOWN', code: 3, title: 'Countdown', rule: '10s Buzzer Window' },
   { state: 'EMERGENCY_ALERT', code: 5, title: 'Alert Sent', rule: '19B 0xEE Dispatch' },
   { state: 'CANCELLED', code: 6, title: 'Cancelled', rule: 'GPIO 33 / BLE Abort' },
 ];
@@ -251,6 +253,9 @@ export const SimulationPage: React.FC = () => {
     [selectedSite, hospitals]
   );
   const primaryHospital = rankedHospitals[0];
+  const [simIncidentCreatedAt, setSimIncidentCreatedAt] = useState<string | null>(null);
+  const wasSimEmergencyActiveRef = useRef(false);
+  const setActiveSimIncident = useSimulationStore((s) => s.setActiveSimIncident);
 
   const simRef = useRef<SimRuntime>({
     fsmState: 'NORMAL_MONITORING',
@@ -411,22 +416,25 @@ export const SimulationPage: React.FC = () => {
           `[DETECTION] Peak |A|=${s.peakAccelG.toFixed(2)}g captured -> Checking 3.0s stillness`
         );
       } else if (nextState === 'COUNTDOWN') {
-        s.countdownRemainingSec = 15;
+        s.countdownRemainingSec = 10;
         s.buzzerOn = true;
+        setSimIncidentCreatedAt((prev) => prev ?? new Date().toISOString());
         appendSerialLog(
           'COUNTDOWN',
-          '[COUNTDOWN] Immobility verified (3.0s) -> GPIO 25 NPN Buzzer Pulsing (15s abort window)'
+          '[COUNTDOWN] Immobility verified (3.0s) -> GPIO 25 NPN Buzzer Pulsing (10s abort window)'
         );
         emitEmergencyPacket('COUNTDOWN', s.peakAccelG, 3.0);
       } else if (nextState === 'EMERGENCY_ALERT') {
         s.countdownRemainingSec = 0;
         s.buzzerOn = true;
-        emitEmergencyPacket('EMERGENCY_ALERT', s.peakAccelG, 15.0);
+        setSimIncidentCreatedAt((prev) => prev ?? new Date().toISOString());
+        emitEmergencyPacket('EMERGENCY_ALERT', s.peakAccelG, 10.0);
       } else if (nextState === 'CANCELLED') {
         s.buzzerOn = false;
         s.countdownRemainingSec = 0;
         s.autoAbortAfterMs = null;
         s.pendingMotionAbort = false;
+        setSimIncidentCreatedAt(null);
         setAbortedCount((c) => c + 1);
         emitEmergencyPacket('CANCELLED', 0, 0);
       } else if (nextState === 'NORMAL_MONITORING') {
@@ -435,6 +443,7 @@ export const SimulationPage: React.FC = () => {
         s.peakAccelG = 0;
         s.autoAbortAfterMs = null;
         s.pendingMotionAbort = false;
+        setSimIncidentCreatedAt(null);
       }
       setFsmState(nextState);
       setBuzzerOn(s.buzzerOn);
@@ -707,6 +716,9 @@ export const SimulationPage: React.FC = () => {
     setTraumaStage('IDLE');
     setSimExpenses([]);
     setLatestEmergencyPkt(null);
+    setActiveSimIncident(null);
+    setSimIncidentCreatedAt(null);
+    wasSimEmergencyActiveRef.current = false;
     appendSerialLog('INIT', '[RESET] Bench simulation reset to Normal Monitoring.');
   };
 
@@ -741,6 +753,50 @@ export const SimulationPage: React.FC = () => {
       }),
     [fsmState, peakAccelG, countdownSec, stateProgressPct, linkMode, primaryHospital]
   );
+
+  const isZoneActive = fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT';
+
+  const simZoneIncident = useMemo<EmergencyIncident | null>(() => {
+    if (!isZoneActive || !simIncidentCreatedAt) return null;
+    return {
+      id: 'sim-lab-accident-zone',
+      patientName: 'Simulation Lab Subject (VVIT Prototype)',
+      source: 'SIMULATION_LAB',
+      status: fsmState === 'COUNTDOWN' ? 'PENDING' : 'HOSPITAL_NOTIFIED',
+      latitude: selectedSite.lat,
+      longitude: selectedSite.lng,
+      accuracyMeters: 12,
+      detectionReason:
+        fsmState === 'COUNTDOWN'
+          ? `Lab Accident Zone (${peakAccelG.toFixed(2)}g) — ${countdownSec}s Buzzer Countdown at ${selectedSite.name}`
+          : `Lab Crash SOS (${peakAccelG.toFixed(2)}g) — ${selectedSite.name}`,
+      detectionScore: 0.99,
+      assignedHospitalId: primaryHospital?.hospital.id,
+      assignedHospitalName: primaryHospital?.hospital.name,
+      createdAt: simIncidentCreatedAt,
+    };
+  }, [
+    isZoneActive,
+    simIncidentCreatedAt,
+    fsmState,
+    selectedSite.lat,
+    selectedSite.lng,
+    selectedSite.name,
+    peakAccelG,
+    countdownSec,
+    primaryHospital?.hospital.id,
+    primaryHospital?.hospital.name,
+  ]);
+
+  useEffect(() => {
+    if (simZoneIncident) {
+      wasSimEmergencyActiveRef.current = true;
+      setActiveSimIncident(simZoneIncident);
+    } else if (wasSimEmergencyActiveRef.current) {
+      wasSimEmergencyActiveRef.current = false;
+      setActiveSimIncident(null);
+    }
+  }, [simZoneIncident, setActiveSimIncident]);
 
   const queuedOfflineCount = ringBuffer.filter((e) => !e.synced).length;
 
@@ -921,7 +977,7 @@ export const SimulationPage: React.FC = () => {
               1. Crash Drop + Stillness (3.85g)
             </div>
             <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-              3.85g impact → 3s stillness → 15s buzzer → hospital pre-alert.
+              3.85g impact → 3s stillness → 10s buzzer → hospital pre-alert.
             </p>
           </button>
 
@@ -977,7 +1033,7 @@ export const SimulationPage: React.FC = () => {
               5. Conscious Rider Cancels (3.5s)
             </div>
             <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-              Enters 15s countdown, then simulates pressing GPIO 33 cancel switch.
+              Enters 10s countdown, then simulates pressing GPIO 33 cancel switch.
             </p>
           </button>
 
@@ -1307,6 +1363,32 @@ export const SimulationPage: React.FC = () => {
                       : 'Online mode active: Alerts reach the nearest hospital in under 1.2 seconds.'}
                   </p>
                 </div>
+              </div>
+
+              {/* Live Simulated Accident Zone Map */}
+              <div className="space-y-2.5 pb-5 border-b border-[var(--border-color)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 text-[#DC2626]" />
+                      Live Accident Zone &amp; Hospital Spatial Map ({selectedSite.name})
+                    </h3>
+                    <p className="text-[11.5px] text-[var(--text-secondary)]">
+                      {simZoneIncident
+                        ? 'Red 500m perimeter circle marks the active simulated crash site across all app maps.'
+                        : 'Trigger a crash scenario above to plot the 500m red Accident Zone and route to the nearest trauma hospital.'}
+                    </p>
+                  </div>
+                </div>
+                <LiveEmergencyMap
+                  incidents={simZoneIncident ? [simZoneIncident] : []}
+                  hospitals={hospitals}
+                  userLocation={{ lat: selectedSite.lat, lng: selectedSite.lng }}
+                  userLocationAccuracy={25}
+                  initialCenter={[selectedSite.lat, selectedSite.lng]}
+                  initialZoom={13}
+                  height="320px"
+                />
               </div>
 
               {/* Ranked Hospitals + Trauma Bay & Expense Tracker */}

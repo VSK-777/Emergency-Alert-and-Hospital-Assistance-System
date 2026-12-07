@@ -200,6 +200,7 @@ export const CitizenDashboardPage: React.FC = () => {
         });
         setActiveEmergency(incident);
         setUserLocation({ lat: coords.lat, lng: coords.lng });
+        mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         await loadData();
       } catch (err: any) {
         console.error('Failed to dispatch SOS alert:', err);
@@ -226,7 +227,7 @@ export const CitizenDashboardPage: React.FC = () => {
             lng: userLocation.lng || OSM_TEST_LOCATION.lng,
           });
         },
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 10000 }
+        { enableHighAccuracy: true, timeout: 3500, maximumAge: 10000 }
       );
     } else {
       dispatchSos({
@@ -325,6 +326,15 @@ export const CitizenDashboardPage: React.FC = () => {
                 <Radio className="h-3.5 w-3.5" />
                 <span>Track Live Status</span>
               </Link>
+              <SecondaryButton
+                size="sm"
+                leftIcon={<MapPin className="h-3.5 w-3.5" />}
+                onClick={() =>
+                  mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                }
+              >
+                View Accident Zone
+              </SecondaryButton>
               <SecondaryButton
                 size="sm"
                 tone="danger"

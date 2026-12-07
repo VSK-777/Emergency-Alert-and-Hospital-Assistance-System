@@ -57,7 +57,7 @@ typedef enum {
     STATE_NORMAL_MONITORING       = 0, // Baseline normal physiological & motion monitoring
     STATE_IMPACT_CANDIDATE        = 1, // Acceleration spike detected (>= 3.2g); candidate impact
     STATE_IMMOBILITY_CHECK        = 2, // Post-impact motion stillness check in progress
-    STATE_COUNTDOWN               = 3, // Active 15-second emergency countdown warning
+    STATE_COUNTDOWN               = 3, // Active 10-second emergency countdown warning
     STATE_PHYSIOLOGICAL_ASSESSMENT= 4, // Assessing patient vitals (HR, SpO2)
     STATE_EMERGENCY_ALERT         = 5, // Confirmed trauma event; dispatching emergency alert
     STATE_CANCELLED               = 6  // Alert cancelled by victim or false-alarm timeout
@@ -97,7 +97,7 @@ typedef struct {
     int16_t  accel_y;          // Bytes 10-11: Accel Y axis (int16 LE, scale /100)
     int16_t  accel_z;          // Bytes 12-13: Accel Z axis (int16 LE, scale /100)
     uint16_t accel_magnitude;  // Bytes 14-15: Vector magnitude |A| (uint16 LE, scale /100 = g-force)
-    uint16_t countdown_sec;    // Bytes 16-17: Countdown seconds remaining (15..0, 0 if not in countdown)
+    uint16_t countdown_sec;    // Bytes 16-17: Countdown seconds remaining (10..0, 0 if not in countdown)
     uint8_t  seq_num;          // Byte 18: Rolling sequence counter (0..255)
     uint8_t  checksum;         // Byte 19: XOR checksum of bytes 0..18
 } TelemetryPacket_t;

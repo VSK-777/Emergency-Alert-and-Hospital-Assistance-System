@@ -23,7 +23,7 @@ class CspSimConstants {
   static const double immobilityAbortDeltaG = 0.35 * 2.5; // 0.875g
   static const int impactCaptureMs = 400;
   static const int immobilityDurationMs = 3000;
-  static const int countdownDurationMs = 15000;
+  static const int countdownDurationMs = 10000;
   static const int cancelledDwellMs = 3000;
   static const int sensorPollMs = 50; // 20 Hz
   static const int bleNotifyMs = 200; // 5 Hz
@@ -34,7 +34,7 @@ enum SimFsmState {
   normalMonitoring(0, 'NORMAL_MONITORING', 'Normal Monitoring', '20 Hz I2C · |A| < 3.20g'),
   impactCandidate(1, 'IMPACT_CANDIDATE', 'Impact Candidate', '400 ms Peak Track'),
   immobilityCheck(2, 'IMMOBILITY_CHECK', 'Immobility Check', '3.0 s Stillness (Δ ≤ 0.875g)'),
-  countdown(3, 'COUNTDOWN', 'Acoustic Countdown', '15 s GPIO 25 Buzzer'),
+  countdown(3, 'COUNTDOWN', 'Acoustic Countdown', '10 s GPIO 25 Buzzer'),
   physiologicalAssessment(4, 'PHYSIOLOGICAL_ASSESSMENT', 'Vitals Check', 'MAX30102 Assessment'),
   emergencyAlert(5, 'EMERGENCY_ALERT', 'Emergency Dispatch', '19B 0xEE BLE + HTTPS'),
   cancelled(6, 'CANCELLED', 'Safe Abort', 'GPIO 33 / BLE CANCEL');
@@ -352,7 +352,7 @@ class SimulationState {
           headline:
               'Checking 3.0s Post-Impact Stillness ($stateProgressPct%)',
           detail:
-              'If no movement (> 0.875g delta) occurs for 3s, the 15s warning buzzer starts.',
+              'If no movement (> 0.875g delta) occurs for 3s, the 10s warning buzzer starts.',
         );
       case SimFsmState.countdown:
         return (
@@ -1044,7 +1044,7 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
       state = state.copyWith(fsmState: next, peakAccelG: peakG);
     } else if (next == SimFsmState.countdown) {
       _appendLog(
-        '[COUNTDOWN] Immobility verified -> GPIO 25 NPN Buzzer Pulsing (15s abort window)',
+        '[COUNTDOWN] Immobility verified -> GPIO 25 NPN Buzzer Pulsing (10s abort window)',
       );
       _emitEmergencyPacket(
         SimFsmState.countdown,
@@ -1056,14 +1056,14 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
       state = state.copyWith(
         fsmState: next,
         peakAccelG: peakG,
-        countdownSec: 15,
+        countdownSec: 10,
         buzzerActive: true,
       );
     } else if (next == SimFsmState.emergencyAlert) {
       _emitEmergencyPacket(
         SimFsmState.emergencyAlert,
         peakG,
-        15.0,
+        10.0,
         hrVal,
         spo2Val,
       );

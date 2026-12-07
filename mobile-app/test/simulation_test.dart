@@ -1,16 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:emergency_assistance_app/core/theme/app_theme.dart';
 import 'package:emergency_assistance_app/models/hospital_model.dart';
+import 'package:emergency_assistance_app/models/incident_model.dart';
+import 'package:emergency_assistance_app/providers/emergency_provider.dart';
 import 'package:emergency_assistance_app/providers/hospital_provider.dart';
+import 'package:emergency_assistance_app/providers/location_provider.dart';
 import 'package:emergency_assistance_app/providers/simulation_provider.dart';
 import 'package:emergency_assistance_app/services/ble_service.dart';
+import 'package:emergency_assistance_app/views/map/live_map_screen.dart';
 import 'package:emergency_assistance_app/views/simulation/simulation_screen.dart';
+import 'package:emergency_assistance_app/widgets/accident_zone_map.dart';
 
 void main() {
   group('CSP Prototype Simulation Engine (Group Documentation.pdf)', () {
-    test('enforces 3.20g impact -> 400ms capture -> 3.0s stillness -> 15s countdown -> 0xEE dispatch', () {
+    test('enforces 3.20g impact -> 400ms capture -> 3.0s stillness -> 10s countdown -> 0xEE dispatch', () {
       final notifier = SimulationNotifier(autoStartLoop: false);
       addTearDown(notifier.dispose);
 
@@ -32,18 +38,18 @@ void main() {
       }
       expect(notifier.state.fsmState, SimFsmState.immobilityCheck);
 
-      // Advance 3000ms stillness -> COUNTDOWN (15s) + 19B 0xEE packet
+      // Advance 3000ms stillness -> COUNTDOWN (10s) + 19B 0xEE packet
       for (int i = 0; i < 60; i++) {
         notifier.stepSimulation(50);
       }
       expect(notifier.state.fsmState, SimFsmState.countdown);
-      expect(notifier.state.countdownSec, 15);
+      expect(notifier.state.countdownSec, 10);
       expect(notifier.state.latestEmergencyPacket, isNotNull);
       expect(notifier.state.latestEmergencyPacket!.lengthBytes, 19);
       expect(notifier.state.latestEmergencyPacket!.checksumValid, isTrue);
 
-      // Advance 15000ms countdown -> EMERGENCY_ALERT
-      for (int i = 0; i < 300; i++) {
+      // Advance 10000ms countdown -> EMERGENCY_ALERT
+      for (int i = 0; i < 200; i++) {
         notifier.stepSimulation(50);
       }
       expect(notifier.state.fsmState, SimFsmState.emergencyAlert);
@@ -112,8 +118,8 @@ void main() {
       notifier.setLinkMode(SimNetworkLinkMode.deadZoneOffline);
       notifier.triggerImpact(4.10);
 
-      // 400ms + 3000ms + 15000ms = 18400ms (368 steps of 50ms)
-      for (int i = 0; i < 370; i++) {
+      // 400ms + 3000ms + 10000ms = 13400ms (270 steps of 50ms)
+      for (int i = 0; i < 270; i++) {
         notifier.stepSimulation(50);
       }
       expect(notifier.state.fsmState, SimFsmState.emergencyAlert);
@@ -153,7 +159,7 @@ void main() {
         eventId: 1042,
         eventState: SimFsmState.emergencyAlert,
         peakAccelG: 3.85,
-        stillnessSec: 15.0,
+        stillnessSec: 10.0,
         hrAtEvent: 124,
         spo2AtEvent: 94,
         uptimeSec: 90,
@@ -162,7 +168,7 @@ void main() {
       expect(eDecoded, isNotNull);
       expect(eDecoded!.eventId, 1042);
       expect(eDecoded.peakAccelG, closeTo(3.85, 0.01));
-      expect(eDecoded.stillnessSec, closeTo(15.0, 0.1));
+      expect(eDecoded.stillnessSec, closeTo(10.0, 0.1));
     });
 
     test('Section 4.4 50-trial lab benchmark passes 30/30 drops and 0/20 bump false alarms', () {
@@ -176,6 +182,96 @@ void main() {
       expect(report.bumpFalseAlarms, 0);
       expect(report.avgCloudSyncMs, lessThan(1200));
     });
+
+    test(
+      'collects active accident zones across phone countdown, backend web/phone SOS, and lab simulation',
+      () {
+        final notifier = SimulationNotifier(autoStartLoop: false);
+        addTearDown(notifier.dispose);
+
+        notifier.triggerImpact(3.85);
+        for (int i = 0; i < 69; i++) {
+          notifier.stepSimulation(50);
+        }
+        expect(notifier.state.fsmState, SimFsmState.countdown);
+
+        final zones = collectActiveAccidentZones(
+          emergency: EmergencyState(
+            isCountingDown: true,
+            countdownSeconds: 5,
+            pendingSource: 'MOBILE_SOS',
+            pendingReason: 'Manual Phone SOS',
+            activeIncident: IncidentModel(
+              id: 'web-sos-1',
+              source: 'MANUAL_WEB',
+              status: 'PENDING',
+              latitude: 16.3445,
+              longitude: 80.5252,
+              detectionReason: 'Web Dashboard SOS',
+              idempotencyKey: 'idem-web-1',
+              createdAt: DateTime.now(),
+            ),
+            allNetworkIncidents: [
+              IncidentModel(
+                id: 'resolved-1',
+                source: 'MOBILE_SOS',
+                status: 'RESOLVED',
+                latitude: 16.31,
+                longitude: 80.51,
+                detectionReason: 'Resolved Past Alert',
+                idempotencyKey: 'idem-res-1',
+                createdAt: DateTime.now(),
+              ),
+            ],
+          ),
+          sim: notifier.state,
+          loc: const LocationState(latitude: 16.3435, longitude: 80.5243),
+          primarySimHospitalName: 'NRI General Hospital',
+        );
+
+        final labels = zones.map((z) => z.sourceLabel).toSet();
+        expect(labels, containsAll(<String>['WEB SOS', 'PHONE SOS', 'LAB SOS']));
+        expect(zones.any((z) => z.id == 'resolved-1'), isFalse);
+
+        final circles = buildAccidentZoneCircles(zones, Colors.red);
+        expect(circles.length, zones.length * 2);
+        expect(circles.first.radius, 500);
+      },
+    );
+
+    testWidgets(
+      'LiveMapScreen renders active Lab Accident Zone circle and beacon during countdown/SOS',
+      (tester) async {
+        final simNotifier = SimulationNotifier(autoStartLoop: false);
+        simNotifier.triggerImpact(3.9);
+        for (int i = 0; i < 69; i++) {
+          simNotifier.stepSimulation(50);
+        }
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              hospitalsProvider.overrideWith((ref) async => <HospitalModel>[]),
+              simulationNotifierProvider.overrideWith((ref) => simNotifier),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const LiveMapScreen(),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(FlutterMap), findsOneWidget);
+        expect(find.byType(CircleLayer), findsOneWidget);
+        expect(find.textContaining('ACCIDENT ZONE · LAB SOS'), findsOneWidget);
+        expect(
+          find.textContaining('ACCIDENT ZONE ACTIVE (LAB SOS)'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('SimulationScreen renders cleanly at narrow mobile width without overflow', (
       tester,
@@ -200,6 +296,7 @@ void main() {
       expect(find.text('Crash 3.85g + 3s Rest'), findsOneWidget);
       expect(find.text('50-Trial Lab Suite'), findsOneWidget);
       expect(find.text('Hospital & Care'), findsOneWidget);
+      expect(find.text('Accident Zone Spatial Map'), findsOneWidget);
       expect(find.text('Sensors & FSM'), findsOneWidget);
       expect(find.text('Packets & Logs'), findsOneWidget);
 
