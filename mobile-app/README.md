@@ -32,27 +32,25 @@ ESP32 Firmware (IMU & BLE GATT) ──Bluetooth LE──> Mobile App (Flutter) �
 - **State Management:** Riverpod 2.6
 - **Routing:** `go_router` 14.8
 - **Networking:** Dio 5.11 with automatic JWT interceptors and connectivity detection
-- **Local Persistence & Security:**
+- **Local Persistence & GPS:**
   - `flutter_secure_storage` for encrypted JWT credentials
-  - `shared_preferences` for offline pending emergency incident queues, cached emergency contacts, and medical profiles
-- **Mapping:** OpenStreetMap (`flutter_map` 7.0 + `latlong2`) with fallback coordinates for VVIT / Guntur / Vijayawada trauma network
+  - `shared_preferences` for last known live GPS fix persistence, offline pending SOS incident queue (`offline_pending_sos_v1`), cached contacts, and medical profiles
+- **Mapping & Accident Zones:** OpenStreetMap (`flutter_map` 7.0 + `latlong2`) with `OfflineVectorGridLayer` local backdrop and concentric `500m`/`120m` Accident Zones across `LiveMapScreen`, `SosScreen`, and `SimulationScreen`
 - **Offline First Aid:** Authoritative emergency first-aid knowledge base (`assets/first_aid.json`) complying with Red Cross and WHO guidelines
-- **ESP32 Hardware Integration:** Real-time sensor telemetry listener over BLE GATT and automated emergency dispatch upon high-G impact / crash detection
+- **ESP32 Hardware Integration:** Real-time `20B` (`0xAA`) telemetry & `19B` (`0xEE`) emergency parser over BLE GATT with a 10-second BLE hardware countdown window
 
 ---
 
 ## 2. Core Capabilities
 
-### 1. Offline-First Emergency SOS
-- High-visibility emergency red user interface with high-contrast tactile tap targets.
-- 10-second animated safety countdown with audible and haptic feedback.
-- Prominent **"I'M OK — CANCEL ALERT"** trigger to prevent false dispatches.
-- Immediate manual emergency dispatch override.
+### 1. Offline-First Emergency SOS (Dynamic Present GPS)
+- Always-enabled emergency SOS trigger using present device GPS (`LocationNotifier` with `Geolocator.getLastKnownPosition()` and `SharedPreferences` last-fix recovery).
+- 5-second manual phone safety countdown (or **10-second** countdown when synced with ESP32 BLE GPIO 25 buzzer alarm).
+- Local offline SOS creation immediately displays a **500m Accident Zone** on `SosScreen` and `LiveMapScreen`, persists locally when offline, and auto-syncs to Spring Boot once network connectivity returns.
 
 ### 2. Durable Local Storage & Sync Engine
-- Every incident is persisted to local device storage prior to network transmission.
-- Survives device reboots and low-battery shutdowns.
-- Background `SyncService` detects network restoration and dispatches buffered incidents via `/api/v1/sync` using unique idempotency keys to eliminate server duplication.
+- Every offline SOS incident is persisted to local device storage (`SharedPreferences`) prior to server confirmation.
+- `EmergencyNotifier.syncOfflineIncidents()` detects restored connectivity and dispatches queued incidents using unique `idempotencyKey` values to prevent duplicate records.
 
 ### 3. Curated Emergency First-Aid Directory
 - Instant offline access to life-saving step-by-step instructions for 10 critical trauma scenarios:
@@ -71,10 +69,9 @@ ESP32 Firmware (IMU & BLE GATT) ──Bluetooth LE──> Mobile App (Flutter) �
 - Haversine-based proximity listing of nearby participating emergency centers.
 - Real-time visibility into available ICU beds, trauma facilities, and ambulance fleets.
 
-### 5. Hardware Sensor Hub & Telemetry
+### 5. Hardware Sensor Hub & CSP Simulation Lab
 - Active connection health indicator with paired ESP32 accident detection hardware over BLE GATT.
-- Real-time IMU sensor monitoring (accelerometer G-force magnitude and gyroscope angular velocity).
-- One-tap `"Simulate Hardware Accident Spike"` test harness for validation without physical hazard.
+- **CSP Prototype Simulation (`SimulationScreen`):** Interactive 20 Hz IMU/MAX30102 simulation defaulting to present device GPS (`LIVE_GPS`), 10-second `GPIO 25` buzzer countdown, `20B`/`19B` BLE packet inspection, 10-slot FIFO dead-zone buffer, and embedded Accident Zone map preview.
 
 ---
 
@@ -94,21 +91,26 @@ mobile-app/
 |   |   `-- theme/                  # High-contrast clinical and emergency styling
 |   |-- models/                     # Incident, triage, hospital, user, and expense data models
 |   |-- providers/                  # Riverpod state notifiers & view models
-|   |-- router/                     # Navigation route definitions
-|   |-- views/                      # Application screens (Home, SOS, Map, Profile, Hospitals, Triage)
+|   |-- router/                     # Navigation route definitions (GoRouter)
+|   |-- services/                   # BLE GATT binary parser & external launcher services
+|   |-- views/                      # Screens (Home, SOS, Map, Simulation, Hardware, Triage, Profile)
+|   |-- widgets/                    # Reusable SaaS cards & shared AccidentZoneMap overlays
 |   `-- main.dart                   # Application entry point
+|-- test/                           # Flutter unit and widget test suites
 |-- pubspec.yaml                    # Package dependencies and asset declarations
 `-- README.md                       # Mobile client documentation
 ```
 
 ---
 
-## 4. Running the Mobile Application
+## 4. Running & Testing the Mobile Application
 
-### Step 1: Install Dependencies
+### Step 1: Install & Verify
 ```bash
 cd mobile-app
 flutter pub get
+flutter analyze --no-fatal-infos
+flutter test --no-pub
 ```
 
 ### Step 2: Launch on Target Device

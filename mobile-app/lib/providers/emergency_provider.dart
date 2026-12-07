@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../core/constants/api_endpoints.dart';
 import '../core/constants/vvit_constants.dart';
@@ -10,9 +13,11 @@ import '../core/network/api_client.dart';
 import '../models/incident_model.dart';
 import '../models/notification_model.dart';
 import 'auth_provider.dart';
+import 'location_provider.dart';
 import 'notification_provider.dart';
 
 bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
+const _kOfflineSosQueueKey = 'offline_pending_sos_v1';
 
 class EmergencyState {
   final bool isEmergencyActive;
@@ -85,11 +90,13 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
   final NotificationNotifier _notifNotifier;
   final bool Function() _isAuthenticated;
   final String Function()? _getUserRole;
+  final LocationState Function()? _readLocation;
   Timer? _countdownTimer;
   Timer? _pollTimer;
   String? _pendingIdempotencyKey;
   String? _pendingDeviceIdentifier;
   Map<String, dynamic>? _pendingDetectionEvent;
+  List<IncidentModel> _offlineQueue = [];
 
   static const _channel = MethodChannel('net.vvit.csp.emergency/notifications');
 
@@ -98,11 +105,95 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
     this._notifNotifier,
     this._isAuthenticated, {
     String Function()? getUserRole,
+    LocationState Function()? readLocation,
   }) : _getUserRole = getUserRole,
+       _readLocation = readLocation,
        super(const EmergencyState()) {
     if (!_isFlutterTest) {
+      _loadOfflineQueue();
       _startPolling();
       refreshIncidents();
+    }
+  }
+
+  Future<void> _loadOfflineQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kOfflineSosQueueKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = (jsonDecode(raw) as List)
+          .map((e) => IncidentModel.fromJson(Map<String, dynamic>.from(e)))
+          .where((i) => i.status != 'RESOLVED' && i.status != 'CANCELLED')
+          .toList();
+      _offlineQueue = list;
+      if (list.isNotEmpty) {
+        state = state.copyWith(
+          isEmergencyActive: true,
+          activeIncident: state.activeIncident ?? list.first,
+          activeNetworkIncidents: [
+            ...state.activeNetworkIncidents,
+            ...list.where(
+              (o) => !state.activeNetworkIncidents.any((a) => a.id == o.id),
+            ),
+          ],
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveOfflineQueue() async {
+    if (_isFlutterTest) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode(_offlineQueue.map((e) => e.toJson()).toList());
+      await prefs.setString(_kOfflineSosQueueKey, encoded);
+    } catch (_) {}
+  }
+
+  Future<void> syncOfflineIncidents() async {
+    if (_offlineQueue.isEmpty || !_isAuthenticated()) return;
+    final stillPending = <IncidentModel>[];
+    final synced = <IncidentModel>[];
+
+    for (final inc in _offlineQueue) {
+      try {
+        final resp = await _apiClient.dio.post(
+          ApiEndpoints.emergencies,
+          data: {
+            'source': inc.source,
+            'category': inc.category,
+            'latitude': inc.latitude,
+            'longitude': inc.longitude,
+            'accuracyMeters': inc.accuracyMeters ?? 20.0,
+            'detectionReason': inc.detectionReason,
+            'detectionScore': inc.detectionScore,
+            'idempotencyKey': inc.idempotencyKey,
+          },
+        );
+        if ((resp.statusCode == 200 || resp.statusCode == 201) &&
+            resp.data is Map) {
+          synced.add(
+            IncidentModel.fromJson(Map<String, dynamic>.from(resp.data)),
+          );
+        } else {
+          stillPending.add(inc);
+        }
+      } catch (_) {
+        stillPending.add(inc);
+      }
+    }
+
+    if (synced.isNotEmpty) {
+      _offlineQueue = stillPending;
+      await _saveOfflineQueue();
+      final remoteAndOffline = [...synced, ..._offlineQueue];
+      state = state.copyWith(
+        isEmergencyActive: remoteAndOffline.isNotEmpty,
+        activeIncident: remoteAndOffline.isNotEmpty
+            ? remoteAndOffline.first
+            : null,
+        activeNetworkIncidents: remoteAndOffline,
+      );
     }
   }
 
@@ -116,35 +207,50 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
   Future<Position?> _fetchLiveGpsPosition() async {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) return null;
+      if (!serviceEnabled) {
+        return await Geolocator.getLastKnownPosition();
+      }
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
       }
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        return null;
+        return await Geolocator.getLastKnownPosition();
       }
       return await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 6),
+          timeLimit: Duration(seconds: 5),
         ),
       );
     } catch (_) {
-      return null;
+      try {
+        return await Geolocator.getLastKnownPosition();
+      } catch (_) {
+        return null;
+      }
     }
   }
 
   Future<void> checkActiveEmergencies() async {
+    if (_offlineQueue.isNotEmpty && _isAuthenticated()) {
+      await syncOfflineIncidents();
+    }
     if (!_isAuthenticated()) return;
     try {
       final resp = await _apiClient.dio.get(ApiEndpoints.activeEmergencies);
-      if (resp.data is List && (resp.data as List).isNotEmpty) {
-        final list = (resp.data as List)
+      if (resp.data is List) {
+        final serverList = (resp.data as List)
             .map((e) => IncidentModel.fromJson(Map<String, dynamic>.from(e)))
             .where((i) => i.status != 'RESOLVED' && i.status != 'CANCELLED')
             .toList();
+        final list = [
+          ...serverList,
+          ..._offlineQueue.where(
+            (o) => !serverList.any((s) => s.id == o.id),
+          ),
+        ];
 
         if (list.isNotEmpty) {
           final latest = list.first;
@@ -162,15 +268,9 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
             clearActive: true,
           );
         }
-      } else if (state.isEmergencyActive && !state.isCountingDown) {
-        state = state.copyWith(
-          isEmergencyActive: false,
-          activeNetworkIncidents: const [],
-          clearActive: true,
-        );
       }
     } catch (_) {
-      // Background polling avoids wiping visible dispatch UI on transient timeouts
+      // Background polling preserves offline & visible dispatch UI on transient timeouts
     }
   }
 
@@ -183,9 +283,12 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
             .map((e) => IncidentModel.fromJson(Map<String, dynamic>.from(e)))
             .toList();
 
-        final active = list.where(
-          (i) => i.status != 'RESOLVED' && i.status != 'CANCELLED',
-        );
+        final active = [
+          ...list.where(
+            (i) => i.status != 'RESOLVED' && i.status != 'CANCELLED',
+          ),
+          ..._offlineQueue.where((o) => !list.any((s) => s.id == o.id)),
+        ];
 
         state = state.copyWith(
           pastIncidents: list,
@@ -336,9 +439,38 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
     );
 
     final pos = await _fetchLiveGpsPosition();
-    final double lat = pos?.latitude ?? VvitConstants.campusLatitude;
-    final double lng = pos?.longitude ?? VvitConstants.campusLongitude;
-    final double acc = pos?.accuracy ?? 50.0;
+    final cachedLoc = _readLocation?.call();
+    final double lat =
+        pos?.latitude ??
+        (cachedLoc != null && cachedLoc.isGpsLive
+            ? cachedLoc.latitude
+            : VvitConstants.campusLatitude);
+    final double lng =
+        pos?.longitude ??
+        (cachedLoc != null && cachedLoc.isGpsLive
+            ? cachedLoc.longitude
+            : VvitConstants.campusLongitude);
+    final double acc = pos?.accuracy ?? cachedLoc?.accuracyMeters ?? 35.0;
+
+    IncidentModel createOfflineIncident() => IncidentModel(
+      id: 'offline-sos-${const Uuid().v4()}',
+      source: effectiveSource,
+      category: effectiveCategory,
+      status: 'PENDING',
+      latitude: lat,
+      longitude: lng,
+      accuracyMeters: acc,
+      detectionReason: '$effectiveReason (Offline Local Zone)',
+      detectionScore: effectiveSource.contains('AUTO') ||
+              effectiveSource.contains('ESP32')
+          ? 0.96
+          : 1.0,
+      assignedHospitalName: 'Queued Locally (Will Sync When Online)',
+      deliveryStatus: 'Offline Active (Queued)',
+      syncStatus: 'QUEUED_OFFLINE',
+      idempotencyKey: idemKey,
+      createdAt: DateTime.now(),
+    );
 
     try {
       final resp = await _apiClient.dio.post(
@@ -399,19 +531,64 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
         return true;
       }
 
+      // Activate locally offline if server did not return 200/201
+      final offlineInc = createOfflineIncident();
+      _offlineQueue = [offlineInc, ..._offlineQueue];
+      await _saveOfflineQueue();
       state = state.copyWith(
         isSubmitting: false,
-        isEmergencyActive: false,
-        lastError: 'Server did not confirm SOS creation (${resp.statusCode}).',
+        isEmergencyActive: true,
+        isCountingDown: false,
+        activeIncident: offlineInc,
+        activeNetworkIncidents: [offlineInc, ...state.activeNetworkIncidents],
+        pastIncidents: [offlineInc, ...state.pastIncidents],
+        lastError: null,
       );
-      return false;
+      return true;
     } catch (e) {
+      final isClientRejection =
+          e is DioException &&
+          e.response != null &&
+          (e.response!.statusCode ?? 0) >= 400 &&
+          (e.response!.statusCode ?? 0) < 500;
+      if (isClientRejection) {
+        state = state.copyWith(
+          isSubmitting: false,
+          isEmergencyActive: false,
+          lastError: ApiClient.formatError(e),
+        );
+        return false;
+      }
+
+      // Offline / network error: preserve present GPS Accident Zone locally & queue for sync
+      final offlineInc = createOfflineIncident();
+      _offlineQueue = [offlineInc, ..._offlineQueue];
+      await _saveOfflineQueue();
+      _pendingIdempotencyKey = null;
+      _pendingDeviceIdentifier = null;
+      _pendingDetectionEvent = null;
+
       state = state.copyWith(
         isSubmitting: false,
-        isEmergencyActive: false,
-        lastError: ApiClient.formatError(e),
+        isEmergencyActive: true,
+        isCountingDown: false,
+        activeIncident: offlineInc,
+        activeNetworkIncidents: [offlineInc, ...state.activeNetworkIncidents],
+        pastIncidents: [offlineInc, ...state.pastIncidents],
+        lastError: null,
       );
-      return false;
+      _notifNotifier.addNotification(
+        NotificationModel(
+          id: 'offline-${offlineInc.id}',
+          title: 'Offline SOS Accident Zone Active',
+          message:
+              'Saved at GPS ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}. Will sync automatically when online.',
+          type: 'EMERGENCY_ALERT',
+          timestamp: DateTime.now(),
+          incidentId: offlineInc.id,
+        ),
+      );
+      return true;
     }
   }
 
@@ -427,6 +604,23 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
     final current = state.activeIncident;
     if (current == null) {
       state = const EmergencyState();
+      return true;
+    }
+
+    if (current.id.startsWith('offline-sos-')) {
+      _offlineQueue = _offlineQueue.where((i) => i.id != current.id).toList();
+      await _saveOfflineQueue();
+      state = state.copyWith(
+        isCountingDown: false,
+        isEmergencyActive: _offlineQueue.isNotEmpty,
+        isSubmitting: false,
+        activeIncident: _offlineQueue.isNotEmpty ? _offlineQueue.first : null,
+        activeNetworkIncidents: state.activeNetworkIncidents
+            .where((i) => i.id != current.id)
+            .toList(),
+        clearActive: _offlineQueue.isEmpty,
+        lastError: null,
+      );
       return true;
     }
 
@@ -502,5 +696,6 @@ final emergencyNotifierProvider =
         notifNotifier,
         () => authState.status == AuthStatus.authenticated,
         getUserRole: () => authState.user?.role ?? '',
+        readLocation: () => ref.read(locationNotifierProvider),
       );
     });

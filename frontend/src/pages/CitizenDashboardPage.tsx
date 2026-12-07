@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
+import { useEmergencyStore } from '../store/emergencyStore';
 import { emergencyApi } from '../api/emergencies';
 import { hospitalApi } from '../api/hospitals';
 import { contactApi } from '../api/contacts';
 import { deviceApi } from '../api/devices';
+import { getInitialPresentGps, resolvePresentGps, saveLiveGps } from '../utils/liveGps';
 import type {
   EmergencyContact,
   EmergencyIncident,
@@ -57,12 +59,18 @@ function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: num
 
 export const CitizenDashboardPage: React.FC = () => {
   const { user } = useAuthStore();
+  const offlineIncidents = useEmergencyStore((s) => s.offlineIncidents);
+  const triggerOfflineSosIncident = useEmergencyStore((s) => s.triggerOfflineSosIncident);
+  const cancelStoreIncident = useEmergencyStore((s) => s.cancelIncident);
+  const initialGps = useMemo(() => getInitialPresentGps(OSM_TEST_LOCATION), []);
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number }>({
-    lat: OSM_TEST_LOCATION.lat,
-    lng: OSM_TEST_LOCATION.lng,
+    lat: initialGps.lat,
+    lng: initialGps.lng,
   });
-  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
-  const [isUsingFallbackCoords, setIsUsingFallbackCoords] = useState(true);
+  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(
+    initialGps.accuracy ?? null
+  );
+  const [isUsingFallbackCoords, setIsUsingFallbackCoords] = useState(!initialGps.isGpsLive);
 
   const [activeEmergency, setActiveEmergency] = useState<EmergencyIncident | null>(null);
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
@@ -77,19 +85,11 @@ export const CitizenDashboardPage: React.FC = () => {
 
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const refreshGpsLocation = useCallback(() => {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        setLocationAccuracy(pos.coords.accuracy);
-        setIsUsingFallbackCoords(false);
-      },
-      () => {
-        setIsUsingFallbackCoords(true);
-      },
-      { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 }
-    );
+  const refreshGpsLocation = useCallback(async () => {
+    const resolved = await resolvePresentGps({ timeoutMs: 4500, fallback: OSM_TEST_LOCATION });
+    setUserLocation({ lat: resolved.lat, lng: resolved.lng });
+    setLocationAccuracy(resolved.accuracy ?? null);
+    setIsUsingFallbackCoords(!resolved.isGpsLive);
   }, []);
 
   useEffect(() => {
@@ -107,10 +107,11 @@ export const CitizenDashboardPage: React.FC = () => {
         deviceApi.getDevices().catch(() => [] as HardwareDevice[]),
       ]);
 
-      const ongoing = myIncidents.find(
-        (inc) => inc.status !== 'RESOLVED' && inc.status !== 'CANCELLED'
-      );
-      setActiveEmergency(ongoing || null);
+      const ongoing =
+        myIncidents.find((inc) => inc.status !== 'RESOLVED' && inc.status !== 'CANCELLED') ||
+        offlineIncidents.find((inc) => inc.status !== 'RESOLVED' && inc.status !== 'CANCELLED') ||
+        null;
+      setActiveEmergency(ongoing);
 
       setHospitals(fetchedHospitals.length > 0 ? fetchedHospitals : VVIT_NEARBY_HOSPITALS);
       setContacts(userContacts);
@@ -131,7 +132,7 @@ export const CitizenDashboardPage: React.FC = () => {
     } catch (err) {
       console.error('Failed to load citizen dashboard data:', err);
     }
-  }, [userLocation.lat, userLocation.lng]);
+  }, [userLocation.lat, userLocation.lng, offlineIncidents]);
 
   useEffect(() => {
     loadData();
@@ -189,51 +190,53 @@ export const CitizenDashboardPage: React.FC = () => {
     setIsTriggeringSos(true);
     setSosFeedbackError(null);
 
-    const dispatchSos = async (coords: { lat: number; lng: number; accuracy?: number }) => {
-      try {
-        const incident = await emergencyApi.createIncident({
-          source: 'MOBILE_SOS',
+    const coords = await resolvePresentGps({
+      timeoutMs: 3500,
+      fallback: { lat: userLocation.lat, lng: userLocation.lng },
+    });
+    if (coords.isGpsLive) {
+      saveLiveGps(coords);
+      setIsUsingFallbackCoords(false);
+    }
+    setUserLocation({ lat: coords.lat, lng: coords.lng });
+    setLocationAccuracy(coords.accuracy ?? null);
+
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        throw new Error('OFFLINE_MODE');
+      }
+      const incident = await emergencyApi.createIncident({
+        source: 'MOBILE_SOS',
+        latitude: coords.lat,
+        longitude: coords.lng,
+        accuracyMeters: coords.accuracy || 15,
+        detectionReason: 'Citizen Manual SOS Alert Activation (Present GPS)',
+      });
+      setActiveEmergency(incident);
+      mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      await loadData();
+    } catch (err: any) {
+      const status = err?.response?.status as number | undefined;
+      // Offline or unreachable backend: create local offline Accident Zone immediately at present GPS
+      if (!status || status >= 500 || err?.message === 'OFFLINE_MODE') {
+        const offlineInc = triggerOfflineSosIncident({
+          source: 'MANUAL_WEB',
           latitude: coords.lat,
           longitude: coords.lng,
           accuracyMeters: coords.accuracy || 15,
-          detectionReason: 'Citizen Manual SOS Alert Activation (OpenStreetMap GPS)',
+          detectionReason: 'Citizen Manual SOS Alert Activation (Present GPS)',
+          patientName: user?.fullName,
+          bloodGroup: user?.bloodGroup,
         });
-        setActiveEmergency(incident);
-        setUserLocation({ lat: coords.lat, lng: coords.lng });
+        setActiveEmergency(offlineInc);
         mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        await loadData();
-      } catch (err: any) {
-        console.error('Failed to dispatch SOS alert:', err);
+      } else {
         setSosFeedbackError(
           err.response?.data?.message || 'Failed to dispatch SOS alert. Please try again.'
         );
-      } finally {
-        setIsTriggeringSos(false);
       }
-    };
-
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          dispatchSos({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-          });
-        },
-        () => {
-          dispatchSos({
-            lat: userLocation.lat || OSM_TEST_LOCATION.lat,
-            lng: userLocation.lng || OSM_TEST_LOCATION.lng,
-          });
-        },
-        { enableHighAccuracy: true, timeout: 3500, maximumAge: 10000 }
-      );
-    } else {
-      dispatchSos({
-        lat: userLocation.lat || OSM_TEST_LOCATION.lat,
-        lng: userLocation.lng || OSM_TEST_LOCATION.lng,
-      });
+    } finally {
+      setIsTriggeringSos(false);
     }
   };
 
@@ -241,7 +244,7 @@ export const CitizenDashboardPage: React.FC = () => {
     if (!activeEmergency) return;
     setIsCancelling(true);
     try {
-      await emergencyApi.cancelIncident(activeEmergency.id);
+      await cancelStoreIncident(activeEmergency.id);
       setActiveEmergency(null);
       setCancelDialogOpen(false);
       await loadData();

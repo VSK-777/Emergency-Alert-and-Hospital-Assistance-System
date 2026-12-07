@@ -1,11 +1,61 @@
 import { create } from 'zustand';
-import type { EmergencyIncident, IncidentStatus } from '../types';
+import type { EmergencyIncident, IncidentSource, IncidentStatus } from '../types';
 import { emergencyApi } from '../api/emergencies';
 import { useNotificationStore } from './notificationStore';
+
+const OFFLINE_SOS_STORAGE_KEY = 'vvit_offline_sos_queue_v1';
+
+const loadOfflineIncidents = (): EmergencyIncident[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_SOS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as EmergencyIncident[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveOfflineIncidents = (items: EmergencyIncident[]) => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(OFFLINE_SOS_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage write errors
+  }
+};
+
+const mergeWithOffline = (
+  remote: EmergencyIncident[],
+  offline: EmergencyIncident[]
+): EmergencyIncident[] => {
+  const byId = new Map<string, EmergencyIncident>();
+  for (const item of offline) {
+    if (item.status !== 'RESOLVED' && item.status !== 'CANCELLED') {
+      byId.set(item.id, item);
+    }
+  }
+  for (const item of remote) {
+    byId.set(item.id, item);
+  }
+  return Array.from(byId.values());
+};
+
+interface OfflineSosInput {
+  source?: IncidentSource;
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+  detectionReason: string;
+  patientName?: string;
+  bloodGroup?: string;
+}
 
 interface EmergencyState {
   activeIncidents: EmergencyIncident[];
   allIncidents: EmergencyIncident[];
+  offlineIncidents: EmergencyIncident[];
   selectedIncident: EmergencyIncident | null;
   isLoading: boolean;
   sseStatus: 'CONNECTED' | 'CONNECTING' | 'DISCONNECTED';
@@ -14,6 +64,8 @@ interface EmergencyState {
 
   fetchActiveIncidents: () => Promise<void>;
   fetchAllIncidents: () => Promise<void>;
+  triggerOfflineSosIncident: (input: OfflineSosInput) => EmergencyIncident;
+  syncOfflineIncidents: () => Promise<void>;
   setSelectedIncident: (incident: EmergencyIncident | null) => void;
   selectIncidentById: (id: string) => Promise<void>;
   initSseStream: () => Promise<void>;
@@ -48,9 +100,12 @@ const playEmergencyTone = () => {
   }
 };
 
+const initialOfflineIncidents = loadOfflineIncidents();
+
 export const useEmergencyStore = create<EmergencyState>((set, get) => ({
-  activeIncidents: [],
-  allIncidents: [],
+  activeIncidents: initialOfflineIncidents,
+  allIncidents: initialOfflineIncidents,
+  offlineIncidents: initialOfflineIncidents,
   selectedIncident: null,
   isLoading: false,
   sseStatus: 'DISCONNECTED',
@@ -60,8 +115,16 @@ export const useEmergencyStore = create<EmergencyState>((set, get) => ({
   fetchActiveIncidents: async () => {
     try {
       const active = await emergencyApi.getActiveIncidents();
-      set({ activeIncidents: active });
+      const offline = get().offlineIncidents;
+      set({ activeIncidents: mergeWithOffline(active, offline) });
+      if (offline.length > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+        void get().syncOfflineIncidents();
+      }
     } catch (err) {
+      const offline = get().offlineIncidents;
+      if (offline.length > 0) {
+        set({ activeIncidents: mergeWithOffline(get().activeIncidents, offline) });
+      }
       console.error('Failed to load active emergencies:', err);
     }
   },
@@ -82,10 +145,93 @@ export const useEmergencyStore = create<EmergencyState>((set, get) => ({
       const incidents = isCitizen
         ? await emergencyApi.getMyIncidents()
         : await emergencyApi.getAllIncidents();
-      set({ allIncidents: incidents, isLoading: false });
+      const offline = get().offlineIncidents;
+      set({ allIncidents: mergeWithOffline(incidents, offline), isLoading: false });
     } catch (err) {
+      const offline = get().offlineIncidents;
+      set({
+        allIncidents: mergeWithOffline(get().allIncidents, offline),
+        isLoading: false,
+      });
       console.error('Failed to load incidents:', err);
-      set({ isLoading: false });
+    }
+  },
+
+  triggerOfflineSosIncident: (input: OfflineSosInput) => {
+    const offlineIncident: EmergencyIncident = {
+      id: `local-sos-${Date.now()}`,
+      patientName: input.patientName || 'Local Emergency User',
+      bloodGroup: input.bloodGroup,
+      source: input.source || 'MANUAL_WEB',
+      status: 'PENDING',
+      latitude: input.latitude,
+      longitude: input.longitude,
+      accuracyMeters: input.accuracyMeters || 15,
+      detectionReason: `${input.detectionReason} (Offline Local Zone)`,
+      detectionScore: 1,
+      assignedHospitalName: 'Queued for Online Dispatch (Local Offline Mode)',
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextOffline = [offlineIncident, ...get().offlineIncidents];
+    saveOfflineIncidents(nextOffline);
+
+    set((state) => ({
+      offlineIncidents: nextOffline,
+      activeIncidents: mergeWithOffline(state.activeIncidents, nextOffline),
+      allIncidents: mergeWithOffline(state.allIncidents, nextOffline),
+    }));
+
+    if (get().soundEnabled) {
+      playEmergencyTone();
+    }
+
+    useNotificationStore.getState().addNotification({
+      title: 'LOCAL OFFLINE SOS ZONE ACTIVE',
+      message: `Accident Zone saved at ${input.latitude.toFixed(4)}, ${input.longitude.toFixed(4)} and queued for cloud sync.`,
+      type: 'emergency',
+      incidentId: offlineIncident.id,
+    });
+
+    return offlineIncident;
+  },
+
+  syncOfflineIncidents: async () => {
+    const queued = get().offlineIncidents;
+    if (queued.length === 0) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const remaining: EmergencyIncident[] = [];
+    const syncedRemote: EmergencyIncident[] = [];
+
+    for (const item of queued) {
+      try {
+        const created = await emergencyApi.createIncident({
+          source: item.source,
+          latitude: item.latitude,
+          longitude: item.longitude,
+          accuracyMeters: item.accuracyMeters,
+          detectionReason: item.detectionReason,
+        });
+        syncedRemote.push(created);
+      } catch {
+        remaining.push(item);
+      }
+    }
+
+    if (syncedRemote.length > 0) {
+      saveOfflineIncidents(remaining);
+      set((state) => {
+        const filteredActive = state.activeIncidents.filter(
+          (i) => !syncedRemote.some((s) => s.detectionReason === i.detectionReason) && !i.id.startsWith('local-sos-')
+        );
+        const filteredAll = state.allIncidents.filter((i) => !i.id.startsWith('local-sos-'));
+        return {
+          offlineIncidents: remaining,
+          activeIncidents: mergeWithOffline([...syncedRemote, ...filteredActive], remaining),
+          allIncidents: mergeWithOffline([...syncedRemote, ...filteredAll], remaining),
+        };
+      });
     }
   },
 
@@ -214,6 +360,26 @@ export const useEmergencyStore = create<EmergencyState>((set, get) => ({
   },
 
   cancelIncident: async (id: string) => {
+    if (id.startsWith('local-sos-')) {
+      const remaining = get().offlineIncidents.filter((i) => i.id !== id);
+      saveOfflineIncidents(remaining);
+      set((state) => ({
+        offlineIncidents: remaining,
+        activeIncidents: state.activeIncidents.filter((i) => i.id !== id),
+        allIncidents: state.allIncidents.map((i) =>
+          i.id === id ? { ...i, status: 'CANCELLED' } : i
+        ),
+        selectedIncident: state.selectedIncident?.id === id ? null : state.selectedIncident,
+      }));
+      useNotificationStore.getState().addNotification({
+        title: 'Offline Emergency Cancelled',
+        message: 'Local offline Accident Zone cleared.',
+        type: 'system',
+        incidentId: id,
+      });
+      return;
+    }
+
     try {
       const cancelled = await emergencyApi.cancelIncident(id);
       set((state) => ({
@@ -234,3 +400,9 @@ export const useEmergencyStore = create<EmergencyState>((set, get) => ({
     }
   },
 }));
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void useEmergencyStore.getState().syncOfflineIncidents();
+  });
+}

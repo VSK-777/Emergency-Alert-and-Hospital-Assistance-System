@@ -74,25 +74,27 @@ AccidentZoneEntry buildIncidentAccidentZoneEntry(IncidentModel inc) {
   );
 }
 
-/// Builds an AccidentZoneEntry for the currently running Lab simulation, or null if idle.
+/// Builds an AccidentZoneEntry for the currently running Lab simulation at present GPS (or chosen site).
 AccidentZoneEntry? buildSimAccidentZoneEntry(
   SimulationState sim, {
+  LocationState? loc,
   String? primarySimHospitalName,
 }) {
   if (sim.fsmState != SimFsmState.countdown &&
       sim.fsmState != SimFsmState.emergencyAlert) {
     return null;
   }
+  final site = sim.resolveSite(loc);
   final isCount = sim.fsmState == SimFsmState.countdown;
   return AccidentZoneEntry(
     id: 'sim-lab-accident-zone',
-    point: LatLng(sim.selectedSite.lat, sim.selectedSite.lng),
+    point: LatLng(site.lat, site.lng),
     sourceCode: 'SIMULATION_LAB',
     sourceLabel: 'LAB SOS',
     status: isCount ? 'BUZZER (${sim.countdownSec}s)' : 'DISPATCHED',
     reason: isCount
-        ? 'Lab Impact ${sim.peakAccelG.toStringAsFixed(2)}g (${sim.countdownSec}s Buzzer) — ${sim.selectedSite.name}'
-        : 'Simulated Crash SOS (${sim.peakAccelG.toStringAsFixed(2)}g) — ${sim.selectedSite.name}',
+        ? 'Lab Impact ${sim.peakAccelG.toStringAsFixed(2)}g (${sim.countdownSec}s Buzzer) — ${site.name}'
+        : 'Simulated Crash SOS (${sim.peakAccelG.toStringAsFixed(2)}g) — ${site.name}',
     assignedHospitalName: primarySimHospitalName,
     isSimulated: true,
     isCountingDown: isCount,
@@ -142,9 +144,10 @@ List<AccidentZoneEntry> collectActiveAccidentZones({
     );
   }
 
-  // Publish active Simulation Lab crash / countdown zones
+  // Publish active Simulation Lab crash / countdown zones using live device GPS
   final simEntry = buildSimAccidentZoneEntry(
     sim,
+    loc: loc,
     primarySimHospitalName: primarySimHospitalName,
   );
   if (simEntry != null) {
@@ -300,7 +303,7 @@ class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
         (widget.activeZone != null && oldWidget.activeZone == null)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _controller.move(nextPoint, widget.activeZone != null ? 13.8 : 13.0);
+          _controller.move(nextPoint, widget.activeZone != null ? 15.0 : 14.0);
         }
       });
     }
@@ -332,9 +335,11 @@ class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
               mapController: _controller,
               options: MapOptions(
                 initialCenter: targetCenter,
-                initialZoom: widget.activeZone != null ? 13.8 : 13.0,
+                initialZoom: widget.activeZone != null ? 15.0 : 14.0,
+                backgroundColor: c.surfaceSecondary,
               ),
               children: [
+                const OfflineVectorGridLayer(),
                 if (!_isFlutterTestEnv)
                   TileLayer(
                     urlTemplate:
@@ -482,4 +487,63 @@ class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
       ),
     );
   }
+}
+
+/// Crisp local vector grid rendered behind OpenStreetMap tiles so Offline mode
+/// keeps an interpretable spatial canvas instead of a blank map surface.
+class OfflineVectorGridLayer extends StatelessWidget {
+  const OfflineVectorGridLayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.appColors;
+    return IgnorePointer(
+      child: CustomPaint(
+        painter: _OfflineGridBackdropPainter(
+          gridColor: c.border.withValues(alpha: 0.65),
+          accentColor: c.textSecondary.withValues(alpha: 0.25),
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+class _OfflineGridBackdropPainter extends CustomPainter {
+  final Color gridColor;
+  final Color accentColor;
+
+  _OfflineGridBackdropPainter({
+    required this.gridColor,
+    required this.accentColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 0.8;
+
+    const spacing = 36.0;
+    for (double x = 0; x <= size.width; x += spacing) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
+    }
+    for (double y = 0; y <= size.height; y += spacing) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    final ringPaint = Paint()
+      ..color = accentColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    final center = Offset(size.width / 2, size.height / 2);
+    for (final r in [48.0, 96.0, 144.0]) {
+      canvas.drawCircle(center, r, ringPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OfflineGridBackdropPainter oldDelegate) =>
+      gridColor != oldDelegate.gridColor ||
+      accentColor != oldDelegate.accentColor;
 }

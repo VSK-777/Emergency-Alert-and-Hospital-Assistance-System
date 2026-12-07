@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:emergency_assistance_app/core/theme/app_theme.dart';
 import 'package:emergency_assistance_app/models/hospital_model.dart';
 import 'package:emergency_assistance_app/models/incident_model.dart';
+import 'package:emergency_assistance_app/providers/auth_provider.dart';
+import 'package:emergency_assistance_app/providers/connectivity_provider.dart';
 import 'package:emergency_assistance_app/providers/emergency_provider.dart';
 import 'package:emergency_assistance_app/providers/hospital_provider.dart';
 import 'package:emergency_assistance_app/providers/location_provider.dart';
@@ -12,7 +14,18 @@ import 'package:emergency_assistance_app/providers/simulation_provider.dart';
 import 'package:emergency_assistance_app/services/ble_service.dart';
 import 'package:emergency_assistance_app/views/map/live_map_screen.dart';
 import 'package:emergency_assistance_app/views/simulation/simulation_screen.dart';
+import 'package:emergency_assistance_app/views/sos/sos_screen.dart';
 import 'package:emergency_assistance_app/widgets/accident_zone_map.dart';
+
+class _OfflineHealthNotifier extends BackendHealthNotifier {
+  _OfflineHealthNotifier(super.apiClient) {
+    state = const BackendHealthState(
+      isChecking: false,
+      hasInternet: false,
+      isBackendReachable: false,
+    );
+  }
+}
 
 void main() {
   group('CSP Prototype Simulation Engine (Group Documentation.pdf)', () {
@@ -184,10 +197,12 @@ void main() {
     });
 
     test(
-      'collects active accident zones across phone countdown, backend web/phone SOS, and lab simulation',
+      'collects active accident zones across phone countdown, backend web/phone SOS, and lab live GPS',
       () {
         final notifier = SimulationNotifier(autoStartLoop: false);
         addTearDown(notifier.dispose);
+
+        expect(notifier.state.selectedSiteId, 'LIVE_GPS');
 
         notifier.triggerImpact(3.85);
         for (int i = 0; i < 69; i++) {
@@ -225,13 +240,21 @@ void main() {
             ],
           ),
           sim: notifier.state,
-          loc: const LocationState(latitude: 16.3435, longitude: 80.5243),
+          loc: const LocationState(
+            latitude: 17.4412,
+            longitude: 78.3911,
+            isGpsLive: true,
+          ),
           primarySimHospitalName: 'NRI General Hospital',
         );
 
         final labels = zones.map((z) => z.sourceLabel).toSet();
         expect(labels, containsAll(<String>['WEB SOS', 'PHONE SOS', 'LAB SOS']));
         expect(zones.any((z) => z.id == 'resolved-1'), isFalse);
+
+        final labZone = zones.firstWhere((z) => z.sourceLabel == 'LAB SOS');
+        expect(labZone.point.latitude, closeTo(17.4412, 0.0001));
+        expect(labZone.point.longitude, closeTo(78.3911, 0.0001));
 
         final circles = buildAccidentZoneCircles(zones, Colors.red);
         expect(circles.length, zones.length * 2);
@@ -263,6 +286,7 @@ void main() {
         await tester.pump();
 
         expect(find.byType(FlutterMap), findsOneWidget);
+        expect(find.byType(OfflineVectorGridLayer), findsOneWidget);
         expect(find.byType(CircleLayer), findsOneWidget);
         expect(find.textContaining('ACCIDENT ZONE · LAB SOS'), findsOneWidget);
         expect(
@@ -317,5 +341,33 @@ void main() {
 
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'SosScreen keeps SOS button enabled offline and shows present-GPS offline mode notice',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              hospitalsProvider.overrideWith((ref) async => <HospitalModel>[]),
+              backendHealthProvider.overrideWith(
+                (ref) => _OfflineHealthNotifier(ref.read(apiClientProvider)),
+              ),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: const SosScreen(),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.textContaining('Offline Mode: SOS will immediately plot'), findsOneWidget);
+        final sosButton = tester.widget<FilledButton>(
+          find.widgetWithText(FilledButton, 'INITIATE EMERGENCY SOS (5s)'),
+        );
+        expect(sosButton.onPressed, isNotNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

@@ -1,9 +1,13 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants/vvit_constants.dart';
 
 bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
+const _kLastLatKey = 'last_live_gps_lat_v1';
+const _kLastLngKey = 'last_live_gps_lng_v1';
+const _kLastAccKey = 'last_live_gps_acc_v1';
 
 class LocationState {
   final double latitude;
@@ -49,12 +53,45 @@ class LocationState {
   }
 }
 
-/// Manages real-time device GPS coordinates without storing fake local history.
+/// Manages real-time device GPS coordinates with offline last-fix persistence.
 class LocationNotifier extends StateNotifier<LocationState> {
   LocationNotifier() : super(const LocationState()) {
     if (!_isFlutterTest) {
-      refreshLocation();
+      _restoreAndRefresh();
     }
+  }
+
+  Future<void> _restoreAndRefresh() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lat = prefs.getDouble(_kLastLatKey);
+      final lng = prefs.getDouble(_kLastLngKey);
+      final acc = prefs.getDouble(_kLastAccKey);
+      if (lat != null && lng != null && !state.isGpsLive) {
+        state = state.copyWith(
+          latitude: lat,
+          longitude: lng,
+          accuracyMeters: acc,
+          isGpsLive: true,
+        );
+      }
+    } catch (_) {}
+    await refreshLocation();
+  }
+
+  Future<void> _saveGps(double lat, double lng, double? acc) async {
+    if (_isFlutterTest) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_kLastLatKey, lat);
+      await prefs.setDouble(_kLastLngKey, lng);
+      if (acc != null) await prefs.setDouble(_kLastAccKey, acc);
+    } catch (_) {}
+  }
+
+  Future<LocationState> resolveBestGps() async {
+    await refreshLocation();
+    return state;
   }
 
   Future<void> refreshLocation() async {
@@ -64,12 +101,25 @@ class LocationNotifier extends StateNotifier<LocationState> {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null) {
+          state = state.copyWith(
+            latitude: lastKnown.latitude,
+            longitude: lastKnown.longitude,
+            accuracyMeters: lastKnown.accuracy,
+            isGpsLive: true,
+            serviceDisabled: true,
+            isLoading: false,
+            statusMessage: 'Using last known device GPS fix (GPS radio off).',
+          );
+          return;
+        }
         state = state.copyWith(
           isLoading: false,
-          isGpsLive: false,
           serviceDisabled: true,
-          statusMessage:
-              'Device GPS is disabled. Map centered on ${VvitConstants.campusShortName}.',
+          statusMessage: state.isGpsLive
+              ? 'GPS radio disabled. Retaining last locked position.'
+              : 'Device GPS disabled. Enable GPS for exact coordinates.',
         );
         return;
       }
@@ -83,7 +133,6 @@ class LocationNotifier extends StateNotifier<LocationState> {
           permission == LocationPermission.deniedForever) {
         state = state.copyWith(
           isLoading: false,
-          isGpsLive: false,
           permissionDenied: true,
           statusMessage:
               'Location permission denied. Enable GPS for accurate SOS dispatch.',
@@ -94,10 +143,11 @@ class LocationNotifier extends StateNotifier<LocationState> {
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 8),
+          timeLimit: Duration(seconds: 6),
         ),
       );
 
+      await _saveGps(pos.latitude, pos.longitude, pos.accuracy);
       state = LocationState(
         latitude: pos.latitude,
         longitude: pos.longitude,
@@ -109,11 +159,31 @@ class LocationNotifier extends StateNotifier<LocationState> {
         statusMessage: null,
       );
     } catch (_) {
+      try {
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null) {
+          await _saveGps(
+            lastKnown.latitude,
+            lastKnown.longitude,
+            lastKnown.accuracy,
+          );
+          state = state.copyWith(
+            latitude: lastKnown.latitude,
+            longitude: lastKnown.longitude,
+            accuracyMeters: lastKnown.accuracy,
+            isGpsLive: true,
+            isLoading: false,
+            statusMessage: null,
+          );
+          return;
+        }
+      } catch (_) {}
+
       state = state.copyWith(
         isLoading: false,
-        isGpsLive: false,
-        statusMessage:
-            'GPS fix timed out. Showing ${VvitConstants.campusShortName} anchor until signal locks.',
+        statusMessage: state.isGpsLive
+            ? 'GPS refresh timed out. Using cached device GPS.'
+            : 'GPS signal unavailable. Using regional anchor until lock.',
       );
     }
   }

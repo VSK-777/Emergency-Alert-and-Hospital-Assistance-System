@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import '../../core/theme/app_theme.dart';
 import '../../providers/hospital_provider.dart';
+import '../../providers/location_provider.dart';
 import '../../providers/simulation_provider.dart';
 import '../../widgets/accident_zone_map.dart';
 import '../../widgets/saas_ui.dart';
@@ -23,9 +24,11 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
     final c = context.appColors;
     final sim = ref.watch(simulationNotifierProvider);
     final notifier = ref.read(simulationNotifierProvider.notifier);
+    final loc = ref.watch(locationNotifierProvider);
+    final resolvedSite = sim.resolveSite(loc);
     final hospitalsAsync = ref.watch(hospitalsProvider);
     final rankedHospitals = SimulationNotifier.rankHospitals(
-      sim.selectedSite,
+      resolvedSite,
       hospitalsAsync.valueOrNull,
     );
     final primaryHospital =
@@ -172,7 +175,7 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
                         '2. Gateway',
                         sim.linkMode == SimNetworkLinkMode.deadZoneOffline
                             ? 'Offline (${sim.queuedOfflineCount})'
-                            : sim.selectedSite.name,
+                            : resolvedSite.name,
                         c.blue,
                       ),
                       const SizedBox(width: 6),
@@ -368,7 +371,15 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
             const SizedBox(height: 12),
 
             if (_selectedTab == 0)
-              _buildCareTab(context, sim, notifier, rankedHospitals, primaryHospital)
+              _buildCareTab(
+                context,
+                sim,
+                notifier,
+                loc,
+                resolvedSite,
+                rankedHospitals,
+                primaryHospital,
+              )
             else if (_selectedTab == 1)
               _buildHardwareTab(context, sim, notifier)
             else
@@ -383,6 +394,8 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
     BuildContext context,
     SimulationState sim,
     SimulationNotifier notifier,
+    LocationState loc,
+    SurveyVillageSite resolvedSite,
     List<RankedHospitalMatch> rankedHospitals,
     RankedHospitalMatch? primaryHospital,
   ) {
@@ -395,25 +408,58 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SectionHeader(
-                title: 'Survey Village & Network Mode',
-                subtitle: 'Chapter 2 villages & rural dead-zone offline test',
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Expanded(
+                    child: SectionHeader(
+                      title: 'GPS Trigger Location & Network',
+                      subtitle: 'Defaults to live GPS; works locally offline',
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      notifier.setSite('LIVE_GPS');
+                      ref
+                          .read(locationNotifierProvider.notifier)
+                          .refreshLocation();
+                    },
+                    child: const Text(
+                      'Refresh GPS',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
-                children: cspSurveySites.map((site) {
-                  return ChoiceChip(
-                    label: Text(site.name),
-                    selected: sim.selectedSiteId == site.id,
-                    onSelected: (_) => notifier.setSite(site.id),
-                  );
-                }).toList(),
+                children: [
+                  ChoiceChip(
+                    label: Text(
+                      'Present GPS (${loc.isGpsLive ? 'Live' : 'Cached'})',
+                    ),
+                    selected: sim.selectedSiteId == 'LIVE_GPS',
+                    onSelected: (_) {
+                      notifier.setSite('LIVE_GPS');
+                      ref
+                          .read(locationNotifierProvider.notifier)
+                          .refreshLocation();
+                    },
+                  ),
+                  ...cspSurveySites.map((site) {
+                    return ChoiceChip(
+                      label: Text(site.name),
+                      selected: sim.selectedSiteId == site.id,
+                      onSelected: (_) => notifier.setSite(site.id),
+                    );
+                  }),
+                ],
               ),
               const SizedBox(height: 6),
               Text(
-                '${sim.selectedSite.lat.toStringAsFixed(4)}° N, ${sim.selectedSite.lng.toStringAsFixed(4)}° E — ${sim.selectedSite.contextNote}',
+                '${resolvedSite.lat.toStringAsFixed(4)}° N, ${resolvedSite.lng.toStringAsFixed(4)}° E — ${resolvedSite.contextNote}',
                 style: TextStyle(fontSize: 11.5, color: c.textSecondary),
               ),
               const SizedBox(height: 10),
@@ -460,9 +506,10 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
               ),
               const SizedBox(height: 8),
               EmbeddedAccidentZoneMap(
-                center: LatLng(sim.selectedSite.lat, sim.selectedSite.lng),
+                center: LatLng(resolvedSite.lat, resolvedSite.lng),
                 activeZone: buildSimAccidentZoneEntry(
                   sim,
+                  loc: loc,
                   primarySimHospitalName: primaryHospital?.hospital.name,
                 ),
                 hospitals: rankedHospitals.map((m) => m.hospital).toList(),
@@ -479,7 +526,7 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SectionHeader(
-                title: 'Nearest Hospitals (${sim.selectedSite.name})',
+                title: 'Nearest Hospitals (${resolvedSite.name})',
                 subtitle: 'Ranked by Haversine distance & transit ETA',
               ),
               const SizedBox(height: 8),

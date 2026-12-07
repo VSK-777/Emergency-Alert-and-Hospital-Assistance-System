@@ -68,7 +68,7 @@
    - **Name:** `emergency-alert-and-hospital-assistance-backend`
    - **Region:** Any (e.g., `Singapore`, `Frankfurt`, or `Oregon`)
    - **Branch:** `main`
-   - **Root Directory:** `Backend`
+   - **Root Directory:** `backend`
    - **Runtime:** `Docker`
    - **Instance Type:** `Free` (512 MB RAM)
 5. Under **Environment Variables**, add:
@@ -98,15 +98,17 @@ A live preview deployment has already been triggered:
 4. In the Project Configuration:
    - **Project Name:** `emergency-alert-and-hospital-assistance-system`
    - **Framework Preset:** `Vite`
-   - **Root Directory:** Click Edit and select `Web App`
+   - **Root Directory:** Click Edit and select `frontend`
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist`
 5. Expand **Environment Variables** and add:
    - **Key:** `VITE_API_BASE_URL`
-   - **Value:** `https://emergency-alert-and-hospital-assistance-backend.onrender.com` (from Step 1)
+   - **Value:** `https://emergency-alert-and-hospital-assistance.onrender.com` (from Step 1)
 6. Click **Deploy**.
 7. Vercel will build and assign your production domain:
-   `https://emergency-alert-and-hospital-assistance-system.vercel.app`
+   `https://frontend-seven-zeta-99.vercel.app`
+
+> **Offline Continuity:** Both the React web app (`leaflet.offline` IndexedDB tiles + local vector grid + `localStorage` SOS queue) and Flutter mobile app (`OfflineVectorGridLayer` + `SharedPreferences` SOS queue) support local offline SOS Accident Zone activation at present GPS even when offline, and automatically synchronize queued alerts once cloud connectivity returns.
 
 ---
 

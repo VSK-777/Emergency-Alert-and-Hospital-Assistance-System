@@ -15,6 +15,7 @@ import type { EmergencyIncident, Hospital, Ambulance, Responder } from '../../ty
 import { useEmergencyStore } from '../../store/emergencyStore';
 import { useSimulationStore } from '../../store/simulationStore';
 import { VVIT_CAMPUS } from '../../config/vvitLocation';
+import { getInitialPresentGps, resolvePresentGps, saveLiveGps } from '../../utils/liveGps';
 import {
   AlertCircle,
   AlertTriangle,
@@ -142,12 +143,19 @@ const MapResizer: React.FC = () => {
   return null;
 };
 
-// Helper component for smooth panning when center coordinate updates
+// Helper component for immediate accurate centering without zooming out to world level across distant GPS fixes
 const MapRecenter: React.FC<{ center: [number, number]; zoom?: number }> = ({ center, zoom }) => {
   const map = useMap();
   useEffect(() => {
     if (center && typeof center[0] === 'number' && !isNaN(center[0]) && typeof center[1] === 'number' && !isNaN(center[1])) {
-      map.flyTo(center, zoom ?? map.getZoom(), { duration: 1.2 });
+      const current = map.getCenter();
+      const targetZoom = zoom ?? map.getZoom();
+      const delta = Math.abs(current.lat - center[0]) + Math.abs(current.lng - center[1]);
+      if (delta > 0.15) {
+        map.setView(center, targetZoom, { animate: false });
+      } else {
+        map.flyTo(center, targetZoom, { duration: 0.7 });
+      }
       map.invalidateSize();
     }
   }, [center, zoom, map]);
@@ -187,10 +195,10 @@ const createOfflineGridLayer = (): L.GridLayer => {
       ctx.strokeStyle = isDark ? 'rgba(71, 85, 105, 0.9)' : 'rgba(148, 163, 184, 0.85)';
       ctx.strokeRect(0, 0, size.x, size.y);
 
-      ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.55)' : 'rgba(100, 116, 139, 0.65)';
+      ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.65)' : 'rgba(100, 116, 139, 0.72)';
       ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.fillText(`Z${coords.z} • ${coords.x},${coords.y}`, 10, 18);
-      ctx.fillText('OFFLINE VECTOR GRID', 10, size.y - 12);
+      ctx.fillText('LOCAL OFFLINE VECTOR GRID', 10, size.y - 12);
 
       return tile;
     },
@@ -292,7 +300,10 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
   const [showHospitals, setShowHospitals] = useState(true);
   const [showAmbulances, setShowAmbulances] = useState(true);
   const [showResponders, setShowResponders] = useState(true);
-  const [liveUserLocation, setLiveUserLocation] = useState<{ lat: number; lng: number } | null>(userLocation);
+  const initialStoredGps = useMemo(() => getInitialPresentGps(OSM_TEST_LOCATION), []);
+  const [liveUserLocation, setLiveUserLocation] = useState<{ lat: number; lng: number } | null>(
+    userLocation ?? { lat: initialStoredGps.lat, lng: initialStoredGps.lng }
+  );
   const [isLocating, setIsLocating] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -306,13 +317,13 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
   const tileLayerRef = useRef<TileLayerOffline | null>(null);
   const seenIncidentIdsRef = useRef<Set<string>>(new Set());
 
-  const { setSelectedIncident } = useEmergencyStore();
+  const { setSelectedIncident, offlineIncidents } = useEmergencyStore();
   const activeSimIncident = useSimulationStore((s) => s.activeSimIncident);
   const clearActiveSimIncident = useSimulationStore((s) => s.clearActiveSimIncident);
 
   const visibleIncidents = useMemo(() => {
     const byId = new Map<string, EmergencyIncident>();
-    for (const inc of incidents) {
+    for (const inc of [...incidents, ...offlineIncidents]) {
       if (
         typeof inc.latitude === 'number' &&
         typeof inc.longitude === 'number' &&
@@ -335,7 +346,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
       byId.set(activeSimIncident.id, activeSimIncident);
     }
     return Array.from(byId.values());
-  }, [incidents, activeSimIncident]);
+  }, [incidents, offlineIncidents, activeSimIncident]);
 
   const [mapCenter, setMapCenter] = useState<[number, number]>(() => {
     if (visibleIncidents.length > 0) {
@@ -343,10 +354,10 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     }
     if (initialCenter) return initialCenter;
     if (userLocation) return [userLocation.lat, userLocation.lng];
-    return [OSM_TEST_LOCATION.lat, OSM_TEST_LOCATION.lng];
+    return [initialStoredGps.lat, initialStoredGps.lng];
   });
   const [mapZoom, setMapZoom] = useState<number>(
-    visibleIncidents.length > 0 ? Math.max(initialZoom, 14) : initialZoom
+    visibleIncidents.length > 0 ? Math.max(initialZoom, 15) : initialZoom
   );
 
   const refreshCachedCount = useCallback(async () => {
@@ -370,6 +381,21 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
       window.removeEventListener('offline', handleOffline);
     };
   }, [refreshCachedCount]);
+
+  useEffect(() => {
+    if (userLocation) return;
+    let active = true;
+    resolvePresentGps({ timeoutMs: 4500 }).then((gps) => {
+      if (!active || !gps.isGpsLive) return;
+      setLiveUserLocation({ lat: gps.lat, lng: gps.lng });
+      if (seenIncidentIdsRef.current.size === 0 && !initialCenter) {
+        setMapCenter([gps.lat, gps.lng]);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [userLocation, initialCenter]);
 
   const handleTileLayerReady = useCallback(
     (map: L.Map, layer: TileLayerOffline) => {
@@ -481,7 +507,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     if (newlyArrived) {
       setShowAccidentZones(true);
       setMapCenter([newlyArrived.latitude, newlyArrived.longitude]);
-      setMapZoom(Math.max(initialZoom, 14));
+      setMapZoom(Math.max(initialZoom, 15));
     }
   }, [visibleIncidents, initialZoom]);
 
@@ -490,35 +516,19 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     const target = visibleIncidents[0];
     setShowAccidentZones(true);
     setMapCenter([target.latitude, target.longitude]);
-    setMapZoom(Math.max(initialZoom, 14));
+    setMapZoom(Math.max(initialZoom, 15));
   }, [visibleIncidents, initialZoom]);
 
-  // Request browser GPS on user demand with VVIT Nambur anchor fallback
-  const handleLocateMe = () => {
-    if (!navigator.geolocation) {
-      const fallback = { lat: VVIT_CAMPUS.lat, lng: VVIT_CAMPUS.lng };
-      setLiveUserLocation(fallback);
-      setMapCenter([fallback.lat, fallback.lng]);
-      return;
-    }
-
+  // Request live present browser GPS on user demand
+  const handleLocateMe = async () => {
     setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        const newCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-        setLiveUserLocation(newCoords);
-        setMapCenter([newCoords.lat, newCoords.lng]);
-      },
-      (error) => {
-        setIsLocating(false);
-        console.warn('GPS location retrieval error or denied:', error.message);
-        const fallback = { lat: VVIT_CAMPUS.lat, lng: VVIT_CAMPUS.lng };
-        setLiveUserLocation(fallback);
-        setMapCenter([fallback.lat, fallback.lng]);
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
-    );
+    const resolved = await resolvePresentGps({ timeoutMs: 6000 });
+    setIsLocating(false);
+    const coords = { lat: resolved.lat, lng: resolved.lng };
+    if (resolved.isGpsLive) saveLiveGps(resolved);
+    setLiveUserLocation(coords);
+    setMapCenter([coords.lat, coords.lng]);
+    setMapZoom(Math.max(initialZoom, 15));
   };
 
   return (

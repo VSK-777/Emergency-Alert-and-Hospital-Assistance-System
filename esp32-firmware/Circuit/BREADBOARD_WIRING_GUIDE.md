@@ -97,7 +97,7 @@ This document details the exact hardware components, GPIO pinout, and breadboard
 2. **Accident Detection**:
    - Impact spike $\ge 3.2g$ triggers `STATE_IMPACT_CANDIDATE` (` Peak` tracked for 400 ms).
    - Post-impact `STATE_IMMOBILITY_CHECK` verifies stillness for 3.0 seconds.
-3. **Countdown & NPN Low-Side Alarm**:
-   - 10-second emergency countdown starts with accelerating pulses (`800 ms` -> `250 ms`) on **GPIO 25**, saturating the NPN BJT low-side driver to sound the **Same Sky CMI-1295-03TH** active buzzer.
+3. **10s Countdown & NPN Low-Side Alarm**:
+   - 10-second emergency countdown starts with accelerating pulses (`800 ms` -> `250 ms` in final 5s) on **GPIO 25**, saturating the NPN BJT low-side driver to sound the **Same Sky CMI-1295-03TH** active buzzer.
    - Pressing the tactile switch on **GPIO 33** (`INPUT_PULLUP`) pulls GPIO 33 LOW to ground, immediately silencing the buzzer and dispatching a cancellation event.
-   - If the countdown expires uncancelled, **GPIO 25** triggers continuous trauma siren pulsing and dispatches the 19-byte `EmergencyPacket` (`0xEE`) over BLE (`0000FFF2`) and Wi-Fi HTTPS.
+   - If the countdown expires uncancelled, **GPIO 25** triggers continuous trauma siren pulsing and dispatches the 19-byte `EmergencyPacket` (`0xEE`) over BLE (`0000FFF2`) and Wi-Fi HTTPS (or stores it inside the 10-slot offline FIFO ring buffer for automatic cloud replay + present-GPS Accident Zone rendering when connectivity is restored).

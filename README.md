@@ -110,11 +110,12 @@ Emergency-Alert-and-Hospital-Assistance-System/
 
 ### 1. React Web Application (Full-Stack Healthcare SaaS)
 - **Role-Based Portals:**
-  - **Citizen / Patient (`/citizen`):** Emergency tracking portal, active incident status, verified Digital Medical ID with voluntary allergy/blood group management, emergency contact cards, and read-only hospital directory.
-  - **Hospital Staff (`/hospital`):** Emergency Department triage command, inbound casualty feed with clinical severity, 1-click Accept/Decline triage modals, trauma bay preparation checkpoints, and live bed/ICU capacity management.
-  - **First Responder (`/responder`):** Volunteer field grid with duty availability toggle (`AVAILABLE` / `OFF_DUTY`), GPS location synchronization, nearby unclaimed incident radar, and turn-by-turn routing via OpenStreetMap.
-  - **System Administrator (`/admin`):** Network command overview, active alerts counter, paired hardware telemetry, ICU availability, ambulance fleet status, volunteer response KPIs, interactive OpenStreetMap dispatch GIS with layer filters, and system audit logs.
-- **Design System:** Light Mode default with instantaneous navbar switch to high-contrast Dark Mode. Strict role route guards prevent unauthorized access.
+  - **Citizen / Patient (`/citizen`):** Emergency tracking portal, present-GPS SOS dispatch (works online and locally offline via persistent `localStorage` queue + auto-sync), verified Digital Medical ID, emergency contact cards, and read-only hospital directory.
+  - **Hospital Staff (`/hospital`):** Emergency Department triage command, inbound casualty feed synced via SSE, 1-click Accept/Decline triage modals, inbound Accident Zone map, trauma bay preparation checkpoints, and live bed/ICU capacity management.
+  - **First Responder (`/responder`):** Volunteer field grid with duty availability toggle (`AVAILABLE` / `OFF_DUTY`), GPS synchronization, embedded live Accident Zone radar map, and turn-by-turn routing via OpenStreetMap.
+  - **System Administrator (`/admin` & `/emergencies`):** Network command overview, active alerts counter, paired hardware telemetry, ICU availability, ambulance fleet status, volunteer response KPIs, interactive OpenStreetMap + local offline vector grid dispatch GIS with 500m/140m Accident Zones, and system audit logs.
+  - **CSP Prototype Simulation Lab (`/simulation`):** Interactive 4-tier walkthrough (20 Hz ESP32 IMU/MAX30102 FSM -> 10-second `GPIO 25` buzzer -> BLE/Wi-Fi/Dead-Zone Gateway -> Haversine hospital routing) defaulting to live browser GPS and broadcasting Accident Zones across web maps.
+- **Design System & Offline Continuity:** Light Mode default with Dark Mode switch, IndexedDB map tile caching (`leaflet.offline`) + crisp local offline vector grid canvas, and offline SOS queueing.
 
 ### 2. Spring Boot REST API & Geospatial Services
 - **Stateless JWT Authentication:** Secure role-based authorization with dual-mode authentication.
@@ -124,14 +125,15 @@ Emergency-Alert-and-Hospital-Assistance-System/
 - **Hardware Telemetry Ingestion:** Accepts real-time sensor packets from ESP32 hardware modules with automatic incident generation upon high-G impact or abnormal vitals detection.
 
 ### 3. Mobile Companion (Flutter & Android Jetpack Compose)
-- **One-Touch Emergency SOS:** Instant dispatch button with 5-second cancellation countdown to prevent false alarms.
-- **BLE GATT Hardware Bridge:** Connects to ESP32 accident detection hardware over Bluetooth Low Energy, parsing binary sensor telemetry in real time.
-- **Offline First-Aid Directory:** Searchable emergency care procedures and offline maps available during cellular network degradation.
+- **Offline-First One-Touch SOS & Dynamic Accident Zones:** Always-enabled SOS dispatch anchored to present device GPS (`LocationNotifier` with `SharedPreferences` last-fix caching), 5-second manual cancellation countdown (10-second window for ESP32 BLE emergencies), and offline pending SOS queueing with automatic backend sync.
+- **Live Map & Spatial Overlays:** `LiveMapScreen` and `EmbeddedAccidentZoneMap` render concentric `500m` perimeter and `120m` impact-core Accident Zones across Phone SOS, Web SOS, ESP32 triggers, and Lab Simulation, backed by an `OfflineVectorGridLayer` for offline operation.
+- **CSP Prototype Simulation & BLE Hardware Bridge:** 20 Hz IMU/MAX30102 simulation (`SimulationScreen`) defaulting to live device GPS + live BLE GATT parser for binary `0xAA` telemetry and `0xEE` emergency alerts.
+- **Offline First-Aid Directory:** Searchable emergency care procedures (`assets/first_aid.json`) available without cellular connectivity.
 
 ### 4. ESP32 Hardware Triage Firmware
 - **Sensors & Actuators:** ESP32 DevKit v1 (powered via 5V USB), DFRobot MPU6050 6-axis IMU (`0x68`), MAX30102 optical heart/SpO2 sensor (`0x57`), Same Sky active buzzer on `GPIO 25` via NPN BJT low-side driver with flyback diode & base/pull-down resistors, and manual cancel push button on `GPIO 33`.
-- **Algorithm:** Multi-stage impact detection filtering transient bumps from severe vehicular collisions or falls.
-- **Protocol:** Custom binary GATT characteristics advertising real-time acceleration vectors, heart rate, and alarm state.
+- **Algorithm:** Multi-stage impact detection (`|A| >= 3.20g`, 400 ms peak capture, 3.0 s immobility check, **10-second** accelerating countdown buzzer on `GPIO 25`) with a 10-slot offline FIFO emergency ring buffer.
+- **Protocol:** Custom binary GATT characteristics (`20B` `0xAA` telemetry and `19B` `0xEE` emergency with XOR checksums).
 
 ---
 
@@ -177,11 +179,12 @@ npm run build
 The frontend dev server runs at `http://localhost:5173` with hot module replacement (HMR).
 
 ### 3. Mobile Client Setup
-Navigate to `mobile-app/Emergency_Mobile_Flutter/`:
+Navigate to `mobile-app/`:
 
 ```bash
-cd mobile-app/Emergency_Mobile_Flutter
+cd mobile-app
 flutter pub get
+flutter test --no-pub
 flutter run
 ```
 
@@ -216,7 +219,9 @@ The frontend is deployed on Vercel as a single-page application (SPA).
 | :--- | :--- | :--- | :--- | :--- |
 | **Backend** | Java 21 Compilation | `mvn clean compile` | **PASSED** | 105 classes compiled cleanly with zero warnings or errors |
 | **Backend** | Spring Boot Tests | `mvn test -f backend/pom.xml` | **PASSED** | Maven Surefire executed successfully |
-| **Frontend** | TypeScript & Vite Build | `npm run build --prefix frontend` | **PASSED** | 2,772 modules transformed; production bundle generated in `frontend/dist` |
+| **Frontend** | Simulation & Engine Tests | `npm test --prefix frontend` | **PASSED** | Node unit test runner (`tests/cspSimulationEngine.test.ts`) |
+| **Frontend** | TypeScript & Vite Build | `npm run build --prefix frontend` | **PASSED** | TypeScript compilation (`tsc -b`) and Vite production bundle in `frontend/dist` |
+| **Mobile** | Flutter Analyze & Tests | `flutter analyze --no-fatal-infos && flutter test --no-pub` | **PASSED** | Static analysis clean and Flutter unit/widget suites passing |
 | **Symlink Audit** | Repository Integrity | `git ls-files -s \| grep 120000` | **PASSED** | Zero symbolic links tracked in Git |
 
 ---

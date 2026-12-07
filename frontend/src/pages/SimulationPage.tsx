@@ -41,6 +41,7 @@ import type { EmergencyIncident, Hospital } from '../types';
 import { VVIT_NEARBY_HOSPITALS } from '../config/vvitLocation';
 import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
 import { useSimulationStore } from '../store/simulationStore';
+import { getInitialPresentGps, resolvePresentGps, type LiveGpsCoords } from '../utils/liveGps';
 import { PageHeader, PrimaryButton, SecondaryButton } from '../components/ui';
 import { cn } from '../utils/cn';
 import {
@@ -180,7 +181,8 @@ export const SimulationPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SimWorkspaceTab>('care');
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 3>(1);
   const [audioEnabled, setAudioEnabled] = useState(false);
-  const [selectedSiteId, setSelectedSiteId] = useState<string>('ATMAKUR');
+  const [liveGps, setLiveGps] = useState<LiveGpsCoords>(() => getInitialPresentGps());
+  const [selectedSiteId, setSelectedSiteId] = useState<string>('LIVE_GPS');
   const [linkMode, setLinkMode] = useState<NetworkLinkMode>('BLE_AND_CELLULAR');
   const [fingerDetected, setFingerDetected] = useState(true);
   const [vitalsPreset, setVitalsPreset] = useState<VitalsPreset>('NORMAL');
@@ -221,6 +223,7 @@ export const SimulationPage: React.FC = () => {
     fingerDetected,
     vitalsPreset,
     selectedSiteId,
+    liveGpsIsLive: liveGps.isGpsLive,
   });
 
   useEffect(() => {
@@ -231,10 +234,20 @@ export const SimulationPage: React.FC = () => {
       fingerDetected,
       vitalsPreset,
       selectedSiteId,
+      liveGpsIsLive: liveGps.isGpsLive,
     };
-  }, [speedMultiplier, audioEnabled, linkMode, fingerDetected, vitalsPreset, selectedSiteId]);
+  }, [
+    speedMultiplier,
+    audioEnabled,
+    linkMode,
+    fingerDetected,
+    vitalsPreset,
+    selectedSiteId,
+    liveGps.isGpsLive,
+  ]);
 
   useEffect(() => {
+    resolvePresentGps({ timeoutMs: 4500 }).then(setLiveGps);
     hospitalApi
       .getHospitals()
       .then((list) => {
@@ -243,10 +256,22 @@ export const SimulationPage: React.FC = () => {
       .catch(() => {});
   }, []);
 
-  const selectedSite = useMemo(
-    () => CSP_SURVEY_SITES.find((s) => s.id === selectedSiteId) || CSP_SURVEY_SITES[0],
-    [selectedSiteId]
-  );
+  const selectedSite = useMemo(() => {
+    if (selectedSiteId === 'LIVE_GPS') {
+      return {
+        id: 'LIVE_GPS',
+        name: liveGps.isGpsLive ? 'Present GPS Location' : 'Local Device GPS',
+        mandal: liveGps.isGpsLive ? 'Live Geolocation' : 'Cached Coordinates',
+        lat: liveGps.lat,
+        lng: liveGps.lng,
+        householdsSurveyed: 0,
+        contextNote: liveGps.isGpsLive
+          ? 'Live browser GPS coordinates detected from your device.'
+          : 'Using last known coordinates (allow location permission for live GPS).',
+      };
+    }
+    return CSP_SURVEY_SITES.find((s) => s.id === selectedSiteId) || CSP_SURVEY_SITES[0];
+  }, [selectedSiteId, liveGps]);
 
   const rankedHospitals = useMemo(
     () => rankHospitalsForSite(selectedSite, hospitals),
@@ -337,8 +362,14 @@ export const SimulationPage: React.FC = () => {
       setLatestEmergencyPkt(preview);
 
       const site =
-        CSP_SURVEY_SITES.find((item) => item.id === configRef.current.selectedSiteId) ||
-        CSP_SURVEY_SITES[0];
+        configRef.current.selectedSiteId === 'LIVE_GPS'
+          ? {
+              name: configRef.current.liveGpsIsLive
+                ? 'Present GPS Location'
+                : 'Local Device GPS',
+            }
+          : CSP_SURVEY_SITES.find((item) => item.id === configRef.current.selectedSiteId) ||
+            CSP_SURVEY_SITES[0];
       const isOffline = configRef.current.linkMode === 'DEAD_ZONE_OFFLINE';
 
       if (eventState === 'COUNTDOWN') {
@@ -1282,11 +1313,38 @@ export const SimulationPage: React.FC = () => {
               {/* Village Anchor & Connectivity */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pb-5 border-b border-[var(--border-color)]">
                 <div className="space-y-2">
-                  <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-[#16B8C8]" />
-                    Incident Location (Chapter 2 Survey Villages)
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                      <MapPin className="h-3.5 w-3.5 text-[#16B8C8]" />
+                      Incident Trigger GPS Location
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSiteId('LIVE_GPS');
+                        resolvePresentGps({ timeoutMs: 4500 }).then(setLiveGps);
+                      }}
+                      className="text-[11px] font-semibold text-[#2563EB] dark:text-[#38BDF8] hover:underline"
+                    >
+                      Refresh Present GPS
+                    </button>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSiteId('LIVE_GPS');
+                        resolvePresentGps({ timeoutMs: 4500 }).then(setLiveGps);
+                      }}
+                      className={cn(
+                        'rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors',
+                        selectedSiteId === 'LIVE_GPS'
+                          ? 'border-[#10B981] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+                      )}
+                    >
+                      Present GPS ({liveGps.isGpsLive ? 'Live' : 'Cached'})
+                    </button>
                     {CSP_SURVEY_SITES.map((site) => (
                       <button
                         key={site.id}

@@ -33,7 +33,7 @@ The Emergency Alert and Hospital Assistance System is architected with strict bo
 
 ## 2. Navigating Render Dashboard to Configure Environment Variables
 
-Render runs your backend inside an isolated Docker container built from `./Backend/Dockerfile`.
+Render runs your backend inside an isolated Docker container built from `./backend/Dockerfile`.
 
 > **CRITICAL DEPLOYMENT PRINCIPLE:**
 > - **Do not assume Render automatically reads your local `.env` file.** Render operates in an isolated container environment and does not have access to developer local files or gitignored configurations.
@@ -228,7 +228,7 @@ The React Web App is hosted separately on Vercel. In your Vercel Dashboard (**Pr
 | Variable Name | Sample Value | Description |
 | :--- | :--- | :--- |
 | `VITE_API_BASE_URL` | `https://emergency-alert-and-hospital-assistance.onrender.com` | Live backend API URL on Render. |
-| `VITE_MAP_TILE_URL` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Standard OpenStreetMap tile server (optional, defaults automatically). |
+| `VITE_MAP_TILE_URL` | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | Standard OpenStreetMap tile server (optional; offline vector grid renders automatically if tiles are unavailable). |
 
 > **Security Boundary Enforcement:** Vercel MUST NEVER be given `SPRING_DATASOURCE_PASSWORD`, `APP_JWT_SECRET`, or `SUPABASE_SECRET_KEY`.
 

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/vvit_constants.dart';
 import '../models/hospital_model.dart';
 import '../services/ble_service.dart';
+import 'location_provider.dart';
 
 bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
 
@@ -297,7 +298,7 @@ class SimulationState {
   const SimulationState({
     this.fsmState = SimFsmState.normalMonitoring,
     this.speedMultiplier = 1,
-    this.selectedSiteId = 'ATMAKUR',
+    this.selectedSiteId = 'LIVE_GPS',
     this.linkMode = SimNetworkLinkMode.bleAndCellular,
     this.fingerDetected = true,
     this.vitalsPreset = SimVitalsPreset.normal,
@@ -331,6 +332,25 @@ class SimulationState {
         (s) => s.id == selectedSiteId,
         orElse: () => cspSurveySites.first,
       );
+
+  /// Resolves present device GPS dynamically when `selectedSiteId == 'LIVE_GPS'`,
+  /// otherwise returns the selected survey site preset.
+  SurveyVillageSite resolveSite(LocationState? loc) {
+    if (selectedSiteId == 'LIVE_GPS') {
+      final isLive = loc?.isGpsLive ?? false;
+      return SurveyVillageSite(
+        id: 'LIVE_GPS',
+        name: isLive ? 'Present GPS Location' : 'Local Device GPS',
+        mandal: isLive ? 'Live Device GPS' : 'Cached Coordinates',
+        lat: loc?.latitude ?? VvitConstants.campusLatitude,
+        lng: loc?.longitude ?? VvitConstants.campusLongitude,
+        contextNote: isLive
+            ? 'Live GPS coordinates from your current location.'
+            : 'Using cached coordinates (enable GPS for live lock).',
+      );
+    }
+    return selectedSite;
+  }
 
   int get queuedOfflineCount => ringBuffer.where((e) => !e.synced).length;
 
@@ -463,6 +483,7 @@ class SimulationState {
 
 class SimulationNotifier extends StateNotifier<SimulationState> {
   final BleTriageService _bleDecoder = BleTriageService();
+  final LocationState Function()? _readLocation;
   Timer? _loopTimer;
 
   int _stateElapsedMs = 0;
@@ -478,8 +499,11 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
   double _maxImmobilityDelta = 0.0;
   int? _autoAbortAfterMs;
 
-  SimulationNotifier({bool autoStartLoop = true})
-      : super(const SimulationState()) {
+  SimulationNotifier({
+    bool autoStartLoop = true,
+    LocationState Function()? readLocation,
+  }) : _readLocation = readLocation,
+       super(const SimulationState()) {
     if (autoStartLoop && !_isFlutterTest) {
       startLoop();
     }
@@ -1133,12 +1157,13 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
       );
     } else if (eventState == SimFsmState.emergencyAlert) {
       final isOffline = state.linkMode == SimNetworkLinkMode.deadZoneOffline;
+      final activeSite = state.resolveSite(_readLocation?.call());
       final buffered = SimBufferedEmergency(
         eventId: eventId,
         stateName: eventState.wireName,
         peakAccelG: peakG,
         stillnessSec: stillnessSec,
-        siteName: state.selectedSite.name,
+        siteName: activeSite.name,
         synced: !isOffline,
         syncLatencyMs: isOffline ? null : 680,
       );
@@ -1190,5 +1215,7 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
 
 final simulationNotifierProvider =
     StateNotifierProvider<SimulationNotifier, SimulationState>((ref) {
-      return SimulationNotifier();
+      return SimulationNotifier(
+        readLocation: () => ref.read(locationNotifierProvider),
+      );
     });

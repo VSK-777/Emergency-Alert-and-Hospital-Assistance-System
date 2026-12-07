@@ -49,7 +49,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
 
   void _focusZone(AccidentZoneEntry zone) {
     setState(() => _showAccidentZones = true);
-    _currentZoom = 14.2;
+    _currentZoom = 15.0;
     _mapController.move(zone.point, _currentZoom);
   }
 
@@ -63,8 +63,9 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
     final respState = ref.watch(responderNotifierProvider);
     final emergState = ref.watch(emergencyNotifierProvider);
     final simState = ref.watch(simulationNotifierProvider);
+    final resolvedSimSite = simState.resolveSite(loc);
     final simRanked = SimulationNotifier.rankHospitals(
-      simState.selectedSite,
+      resolvedSimSite,
       hospitalsAsync.valueOrNull,
     );
     final accidentZones = collectActiveAccidentZones(
@@ -82,7 +83,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
       _lastAutoFocusedZoneId = zone.id;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _mapController.move(zone.point, 14.2);
+          _mapController.move(zone.point, 15.0);
         }
       });
     }
@@ -132,12 +133,14 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
             mapController: _mapController,
             options: MapOptions(
               initialCenter: initialMapCenter,
-              initialZoom: accidentZones.isNotEmpty ? 14.2 : _currentZoom,
+              initialZoom: accidentZones.isNotEmpty ? 15.0 : _currentZoom,
+              backgroundColor: c.surfaceSecondary,
               onPositionChanged: (pos, _) {
                 _currentZoom = pos.zoom;
               },
             ),
             children: [
+              const OfflineVectorGridLayer(),
               // Online-only OpenStreetMap raster tiles (skipped cleanly under FLUTTER_TEST)
               if (!_isFlutterTestMap)
                 TileLayer(

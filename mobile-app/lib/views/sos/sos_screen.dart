@@ -250,17 +250,53 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                             Expanded(
                               child: Text(
                                 loc.isGpsLive
-                                    ? 'Live GPS: ${loc.latitude.toStringAsFixed(5)}, ${loc.longitude.toStringAsFixed(5)}'
-                                    : 'GPS fallback anchor will be attached until GPS locks.',
+                                    ? 'Live Present GPS: ${loc.latitude.toStringAsFixed(5)}, ${loc.longitude.toStringAsFixed(5)}'
+                                    : 'GPS Cached Anchor: ${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: c.textSecondary,
                                 ),
                               ),
                             ),
+                            TextButton(
+                              onPressed: () => ref
+                                  .read(locationNotifierProvider.notifier)
+                                  .refreshLocation(),
+                              child: const Text(
+                                'Refresh',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                            ),
                           ],
                         ),
                       ),
+                      if (!health.hasInternet) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: c.warning.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: c.warning),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.offline_bolt_rounded, color: c.warning, size: 17),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Offline Mode: SOS will immediately plot the 500m Accident Zone at your present GPS and auto-sync when online.',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       SizedBox(
                         height: 54,
@@ -268,15 +304,12 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                           style: FilledButton.styleFrom(
                             backgroundColor: c.danger,
                           ),
-                          onPressed: !health.hasInternet
-                              ? null
-                              : () => notifier.startEmergencyCountdown(
-                                  source: 'MOBILE_SOS',
-                                  category: _selectedCategory,
-                                  reason:
-                                      'Mobile SOS Alert ($_selectedCategory)',
-                                  seconds: 5,
-                                ),
+                          onPressed: () => notifier.startEmergencyCountdown(
+                            source: 'MOBILE_SOS',
+                            category: _selectedCategory,
+                            reason: 'Mobile SOS Alert ($_selectedCategory)',
+                            seconds: 5,
+                          ),
                           icon: const Icon(Icons.emergency_share_rounded),
                           label: const Text(
                             'INITIATE EMERGENCY SOS (5s)',
