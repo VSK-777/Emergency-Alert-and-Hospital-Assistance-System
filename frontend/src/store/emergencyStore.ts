@@ -167,7 +167,7 @@ export const useEmergencyStore = create<EmergencyState>((set, get) => ({
       latitude: input.latitude,
       longitude: input.longitude,
       accuracyMeters: input.accuracyMeters || 15,
-      detectionReason: `${input.detectionReason} (Offline Local Zone)`,
+      detectionReason: `${input.detectionReason} (Offline Saved GPS)`,
       detectionScore: 1,
       assignedHospitalName: 'Queued for Online Dispatch (Local Offline Mode)',
       createdAt: new Date().toISOString(),
@@ -187,8 +187,8 @@ export const useEmergencyStore = create<EmergencyState>((set, get) => ({
     }
 
     useNotificationStore.getState().addNotification({
-      title: 'LOCAL OFFLINE SOS ZONE ACTIVE',
-      message: `Accident Zone saved at ${input.latitude.toFixed(4)}, ${input.longitude.toFixed(4)} and queued for cloud sync.`,
+      title: 'LOCAL OFFLINE SOS SAVED',
+      message: `SOS coordinates saved at ${input.latitude.toFixed(4)}, ${input.longitude.toFixed(4)} and queued for cloud sync.`,
       type: 'emergency',
       incidentId: offlineIncident.id,
     });
@@ -373,7 +373,7 @@ export const useEmergencyStore = create<EmergencyState>((set, get) => ({
       }));
       useNotificationStore.getState().addNotification({
         title: 'Offline Emergency Cancelled',
-        message: 'Local offline Accident Zone cleared.',
+        message: 'Local offline SOS cleared.',
         type: 'system',
         incidentId: id,
       });

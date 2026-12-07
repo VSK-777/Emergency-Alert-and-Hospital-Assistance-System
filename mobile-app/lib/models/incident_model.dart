@@ -1,5 +1,3 @@
-import '../core/constants/vvit_constants.dart';
-
 class IncidentModel {
   final String id;
   final int? userId;
@@ -76,12 +74,8 @@ class IncidentModel {
       source: json['source']?.toString() ?? 'MOBILE_SOS',
       category: json['category']?.toString() ?? 'MEDICAL_EMERGENCY',
       status: json['status']?.toString() ?? 'PENDING',
-      latitude:
-          (json['latitude'] as num?)?.toDouble() ??
-          VvitConstants.campusLatitude,
-      longitude:
-          (json['longitude'] as num?)?.toDouble() ??
-          VvitConstants.campusLongitude,
+      latitude: (json['latitude'] as num?)?.toDouble() ?? double.nan,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? double.nan,
       accuracyMeters: (json['accuracyMeters'] as num?)?.toDouble(),
       detectionReason:
           json['detectionReason']?.toString() ?? 'Emergency SOS Triggered',

@@ -9,7 +9,7 @@ interface SimulationMapState {
 
 /**
  * Publishes an active simulated SOS / crash event from the Simulation Lab so
- * every LiveEmergencyMap view across web portals renders the 500m accident zone.
+ * every LiveEmergencyMap view across web portals plots the live SOS pin.
  */
 export const useSimulationStore = create<SimulationMapState>((set) => ({
   activeSimIncident: null,

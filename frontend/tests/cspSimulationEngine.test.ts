@@ -66,14 +66,64 @@ test('Buzzer cadence accelerates from 800ms to 250ms in final 5 seconds and 1500
 });
 
 test('Haversine ranking selects closest hospital for documented survey villages', () => {
+  const testHospitals = [
+    {
+      id: 1,
+      name: 'NRI General Hospital & Medical College',
+      address: 'Chinakakani',
+      latitude: 16.415035,
+      longitude: 80.557396,
+      phoneNumber: '+918645230101',
+      emergencyCapacity: 40,
+      availableIcus: 10,
+      availableAmbulances: 5,
+      isActive: true,
+    },
+    {
+      id: 2,
+      name: 'Government General Hospital (GGH) Guntur',
+      address: 'Guntur',
+      latitude: 16.299558,
+      longitude: 80.443772,
+      phoneNumber: '+918632220000',
+      emergencyCapacity: 60,
+      availableIcus: 20,
+      availableAmbulances: 8,
+      isActive: true,
+    },
+    {
+      id: 3,
+      name: 'AIIMS Mangalagiri',
+      address: 'Mangalagiri',
+      latitude: 16.446245,
+      longitude: 80.580132,
+      phoneNumber: '+918645280000',
+      emergencyCapacity: 50,
+      availableIcus: 15,
+      availableAmbulances: 6,
+      isActive: true,
+    },
+    {
+      id: 4,
+      name: 'Manipal Hospital Vijayawada',
+      address: 'Tadepalle',
+      latitude: 16.484436,
+      longitude: 80.61698,
+      phoneNumber: '+918662499999',
+      emergencyCapacity: 35,
+      availableIcus: 8,
+      availableAmbulances: 4,
+      isActive: true,
+    },
+  ];
   const atmakur = CSP_SURVEY_SITES.find((s) => s.id === 'ATMAKUR')!;
-  const atmakurRanked = rankHospitalsForSite(atmakur);
+  const atmakurRanked = rankHospitalsForSite(atmakur, testHospitals);
   assert.equal(atmakurRanked.length, 4);
   assert.ok(atmakurRanked[0].hospital.name.includes('AIIMS') || atmakurRanked[0].hospital.name.includes('NRI'));
   assert.ok(atmakurRanked[0].distanceKm <= atmakurRanked[1].distanceKm);
 
   const vejendla = CSP_SURVEY_SITES.find((s) => s.id === 'VEJENDLA')!;
-  const vejendlaRanked = rankHospitalsForSite(vejendla);
+  const vejendlaRanked = rankHospitalsForSite(vejendla, testHospitals);
   assert.ok(vejendlaRanked[0].distanceKm <= vejendlaRanked[1].distanceKm);
 });
 

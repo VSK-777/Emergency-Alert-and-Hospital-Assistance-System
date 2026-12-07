@@ -111,7 +111,7 @@ A live preview deployment has already been triggered:
 7. Vercel will build and assign your production domain:
    `https://frontend-seven-zeta-99.vercel.app`
 
-> **Offline Continuity:** Both the React web app (`leaflet.offline` IndexedDB tiles + local vector grid + `localStorage` SOS queue) and Flutter mobile app (`OfflineVectorGridLayer` + `SharedPreferences` SOS queue) support local offline SOS Accident Zone activation at present GPS even when offline, and automatically synchronize queued alerts once cloud connectivity returns.
+> **Offline Continuity:** Both the React web app (`leaflet.offline` IndexedDB tiles + local vector grid + `localStorage` SOS queue) and Flutter mobile app (`OfflineVectorGridLayer` + `SharedPreferences` SOS queue) support local offline SOS beacon plotting at real/cached live GPS (with zero hardcoded coordinate defaults), and automatically synchronize queued alerts once cloud connectivity returns.
 
 ---
 

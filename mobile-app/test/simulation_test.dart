@@ -27,6 +27,12 @@ class _OfflineHealthNotifier extends BackendHealthNotifier {
   }
 }
 
+class _FixedLocationNotifier extends LocationNotifier {
+  _FixedLocationNotifier(LocationState fixed) : super() {
+    state = fixed;
+  }
+}
+
 void main() {
   group('CSP Prototype Simulation Engine (Group Documentation.pdf)', () {
     test('enforces 3.20g impact -> 400ms capture -> 3.0s stillness -> 10s countdown -> 0xEE dispatch', () {
@@ -257,13 +263,13 @@ void main() {
         expect(labZone.point.longitude, closeTo(78.3911, 0.0001));
 
         final circles = buildAccidentZoneCircles(zones, Colors.red);
-        expect(circles.length, zones.length * 2);
-        expect(circles.first.radius, 500);
+        expect(circles, isEmpty);
+        expect(const LocationState().hasFix, isFalse);
       },
     );
 
     testWidgets(
-      'LiveMapScreen renders active Lab Accident Zone circle and beacon during countdown/SOS',
+      'LiveMapScreen renders active Lab SOS pin cleanly without hardcoded circle zones',
       (tester) async {
         final simNotifier = SimulationNotifier(autoStartLoop: false);
         simNotifier.triggerImpact(3.9);
@@ -275,6 +281,15 @@ void main() {
           ProviderScope(
             overrides: [
               hospitalsProvider.overrideWith((ref) async => <HospitalModel>[]),
+              locationNotifierProvider.overrideWith(
+                (ref) => _FixedLocationNotifier(
+                  const LocationState(
+                    latitude: 17.4412,
+                    longitude: 78.3911,
+                    isGpsLive: true,
+                  ),
+                ),
+              ),
               simulationNotifierProvider.overrideWith((ref) => simNotifier),
             ],
             child: MaterialApp(
@@ -287,10 +302,10 @@ void main() {
 
         expect(find.byType(FlutterMap), findsOneWidget);
         expect(find.byType(OfflineVectorGridLayer), findsOneWidget);
-        expect(find.byType(CircleLayer), findsOneWidget);
-        expect(find.textContaining('ACCIDENT ZONE · LAB SOS'), findsOneWidget);
+        expect(find.byType(CircleLayer), findsNothing);
+        expect(find.textContaining('LAB SOS'), findsWidgets);
         expect(
-          find.textContaining('ACCIDENT ZONE ACTIVE (LAB SOS)'),
+          find.textContaining('ACTIVE SOS (LAB SOS)'),
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
@@ -320,7 +335,7 @@ void main() {
       expect(find.text('Crash 3.85g + 3s Rest'), findsOneWidget);
       expect(find.text('50-Trial Lab Suite'), findsOneWidget);
       expect(find.text('Hospital & Care'), findsOneWidget);
-      expect(find.text('Accident Zone Spatial Map'), findsOneWidget);
+      expect(find.text('Live SOS Spatial Map'), findsOneWidget);
       expect(find.text('Sensors & FSM'), findsOneWidget);
       expect(find.text('Packets & Logs'), findsOneWidget);
 
@@ -361,7 +376,7 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.textContaining('Offline Mode: SOS will immediately plot'), findsOneWidget);
+        expect(find.textContaining('Offline Mode: SOS will save at your present GPS pin'), findsOneWidget);
         final sosButton = tester.widget<FilledButton>(
           find.widgetWithText(FilledButton, 'INITIATE EMERGENCY SOS (5s)'),
         );

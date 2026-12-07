@@ -12,7 +12,9 @@ final hospitalsProvider = FutureProvider<List<HospitalModel>>((ref) async {
 
   final resp = await apiClient.dio.get(
     ApiEndpoints.hospitals,
-    queryParameters: {'latitude': loc.latitude, 'longitude': loc.longitude},
+    queryParameters: loc.hasFix
+        ? {'latitude': loc.latitude, 'longitude': loc.longitude}
+        : null,
   );
 
   final list = resp.data is List ? resp.data as List : const [];

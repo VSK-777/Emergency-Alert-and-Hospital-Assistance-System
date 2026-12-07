@@ -1,5 +1,3 @@
-import '../core/constants/vvit_constants.dart';
-
 class AmbulanceModel {
   final int id;
   final String registrationNumber;
@@ -39,12 +37,8 @@ class AmbulanceModel {
       status: json['status'] ?? 'AVAILABLE',
       driverName: json['driverName'] ?? 'Assigned Driver',
       driverPhone: json['driverPhone'] ?? '',
-      latitude:
-          (json['latitude'] as num?)?.toDouble() ??
-          VvitConstants.campusLatitude,
-      longitude:
-          (json['longitude'] as num?)?.toDouble() ??
-          VvitConstants.campusLongitude,
+      latitude: (json['latitude'] as num?)?.toDouble() ?? double.nan,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? double.nan,
       hospitalName: json['hospitalName'] ??
           (json['hospital'] is Map ? json['hospital']['name'] : null),
       assignedIncidentId: json['assignedIncidentId'],
@@ -60,8 +54,8 @@ class AmbulanceModel {
       'status': status,
       'driverName': driverName,
       'driverPhone': driverPhone,
-      'latitude': latitude,
-      'longitude': longitude,
+      'latitude': latitude.isNaN ? null : latitude,
+      'longitude': longitude.isNaN ? null : longitude,
       'hospitalName': hospitalName,
       'assignedIncidentId': assignedIncidentId,
       'etaMinutes': etaMinutes,

@@ -13,7 +13,6 @@ import { useAuthStore } from '../store/authStore';
 import type { Ambulance, AmbulanceStatus, Hospital } from '../types';
 import { StatusBadge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
-import { VVIT_CAMPUS } from '../config/vvitLocation';
 import {
   EmptyState,
   FormField,
@@ -80,8 +79,8 @@ export const AmbulancesPage: React.FC = () => {
         driverPhone: newDriverPhone,
         hospitalId: newHospitalId,
         equipment: newEquipment,
-        latitude: selectedHospital?.latitude ?? VVIT_CAMPUS.lat,
-        longitude: selectedHospital?.longitude ?? VVIT_CAMPUS.lng,
+        latitude: selectedHospital?.latitude,
+        longitude: selectedHospital?.longitude,
       });
       loadData();
       setIsCreateOpen(false);

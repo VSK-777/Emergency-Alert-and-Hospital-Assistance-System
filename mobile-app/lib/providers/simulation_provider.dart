@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../core/constants/vvit_constants.dart';
 import '../models/hospital_model.dart';
 import '../services/ble_service.dart';
 import 'location_provider.dart';
@@ -122,61 +121,6 @@ const List<SurveyVillageSite> cspSurveySites = [
     lat: 16.3348,
     lng: 80.3783,
     contextNote: 'Supplemental verification site (Figure 4.3e): fragmented alert & cost stress.',
-  ),
-  SurveyVillageSite(
-    id: 'VVIT_NAMBUR',
-    name: 'VVIT IoT Lab',
-    mandal: 'Pedakakani Mandal',
-    lat: VvitConstants.campusLatitude,
-    lng: VvitConstants.campusLongitude,
-    contextNote: 'Dept. of CSE IoT Laboratory USB 5V breadboard bench testing rig.',
-  ),
-];
-
-final List<HospitalModel> cspDefaultHospitals = [
-  HospitalModel(
-    id: 1,
-    name: 'NRI General Hospital & Medical College',
-    address: 'Mangalagiri Main Road, Chinakakani, AP 522503',
-    latitude: 16.415035,
-    longitude: 80.557396,
-    phoneNumber: '+918645230101',
-    emergencyCapacity: 40,
-    availableIcus: 10,
-    availableAmbulances: 5,
-  ),
-  HospitalModel(
-    id: 2,
-    name: 'Government General Hospital (GGH) Guntur',
-    address: 'Station Road, Sambasiva Pet, Guntur, AP 522001',
-    latitude: 16.299558,
-    longitude: 80.443772,
-    phoneNumber: '+918632220000',
-    emergencyCapacity: 60,
-    availableIcus: 20,
-    availableAmbulances: 8,
-  ),
-  HospitalModel(
-    id: 3,
-    name: 'AIIMS Mangalagiri',
-    address: 'AIIMS Road, Mangalagiri, Guntur District, AP 522503',
-    latitude: 16.446245,
-    longitude: 80.580132,
-    phoneNumber: '+918645280000',
-    emergencyCapacity: 50,
-    availableIcus: 15,
-    availableAmbulances: 6,
-  ),
-  HospitalModel(
-    id: 4,
-    name: 'Manipal Hospital Vijayawada',
-    address: 'Service Road, Near Varadhi, Tadepalle, AP 522501',
-    latitude: 16.484436,
-    longitude: 80.616980,
-    phoneNumber: '+918662499999',
-    emergencyCapacity: 35,
-    availableIcus: 8,
-    availableAmbulances: 4,
   ),
 ];
 
@@ -334,19 +278,20 @@ class SimulationState {
       );
 
   /// Resolves present device GPS dynamically when `selectedSiteId == 'LIVE_GPS'`,
-  /// otherwise returns the selected survey site preset.
-  SurveyVillageSite resolveSite(LocationState? loc) {
+  /// returning null until real GPS locks (no hardcoded default coordinates),
+  /// or returns the user-selected survey benchmark site.
+  SurveyVillageSite? resolveSite(LocationState? loc) {
     if (selectedSiteId == 'LIVE_GPS') {
-      final isLive = loc?.isGpsLive ?? false;
+      if (loc == null || !loc.hasFix) return null;
       return SurveyVillageSite(
         id: 'LIVE_GPS',
-        name: isLive ? 'Present GPS Location' : 'Local Device GPS',
-        mandal: isLive ? 'Live Device GPS' : 'Cached Coordinates',
-        lat: loc?.latitude ?? VvitConstants.campusLatitude,
-        lng: loc?.longitude ?? VvitConstants.campusLongitude,
-        contextNote: isLive
+        name: loc.isGpsLive ? 'Present GPS Location' : 'Cached Device GPS',
+        mandal: loc.isGpsLive ? 'Live Device GPS' : 'Last Verified Coordinates',
+        lat: loc.latitude!,
+        lng: loc.longitude!,
+        contextNote: loc.isGpsLive
             ? 'Live GPS coordinates from your current location.'
-            : 'Using cached coordinates (enable GPS for live lock).',
+            : 'Using last verified GPS fix (refresh GPS for live lock).',
       );
     }
     return selectedSite;
@@ -541,13 +486,13 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
   }
 
   static List<RankedHospitalMatch> rankHospitals(
-    SurveyVillageSite site, [
+    SurveyVillageSite? site, [
     List<HospitalModel>? liveHospitals,
   ]) {
-    final source = (liveHospitals != null && liveHospitals.isNotEmpty)
-        ? liveHospitals
-        : cspDefaultHospitals;
-    final ranked = source.map((h) {
+    if (site == null || liveHospitals == null || liveHospitals.isEmpty) {
+      return const [];
+    }
+    final ranked = liveHospitals.map((h) {
       final km = haversineKm(site.lat, site.lng, h.latitude, h.longitude);
       final eta = math.max(3, ((km / 42.0) * 60 + 2).round());
       return RankedHospitalMatch(hospital: h, distanceKm: km, etaMinutes: eta);
@@ -1163,7 +1108,7 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
         stateName: eventState.wireName,
         peakAccelG: peakG,
         stillnessSec: stillnessSec,
-        siteName: activeSite.name,
+        siteName: activeSite?.name ?? 'Pending GPS',
         synced: !isOffline,
         syncLatencyMs: isOffline ? null : 680,
       );

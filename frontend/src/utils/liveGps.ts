@@ -1,5 +1,3 @@
-import { VVIT_CAMPUS } from '../config/vvitLocation';
-
 const LIVE_GPS_STORAGE_KEY = 'vvit_live_gps_v1';
 
 export interface LiveGpsCoords {
@@ -25,7 +23,7 @@ export function getStoredLiveGps(): LiveGpsCoords | null {
         lat: parsed.lat,
         lng: parsed.lng,
         accuracy: typeof parsed.accuracy === 'number' ? parsed.accuracy : null,
-        isGpsLive: Boolean(parsed.isGpsLive),
+        isGpsLive: false,
       };
     }
   } catch {
@@ -43,35 +41,26 @@ export function saveLiveGps(coords: LiveGpsCoords): void {
   }
 }
 
-export function getInitialPresentGps(fallback = VVIT_CAMPUS): LiveGpsCoords {
-  return (
-    getStoredLiveGps() ?? {
-      lat: fallback.lat,
-      lng: fallback.lng,
-      accuracy: null,
-      isGpsLive: false,
-    }
-  );
+/**
+ * Returns the last verified real GPS fix from localStorage when available, or null.
+ * Never returns hardcoded default coordinates.
+ */
+export function getInitialPresentGps(): LiveGpsCoords | null {
+  return getStoredLiveGps();
 }
 
 /**
- * Resolves the browser's live present GPS coordinates first, falling back to the
- * last verified GPS fix in localStorage (so offline reloads preserve real position),
- * and only using the regional anchor if GPS has never locked.
+ * Resolves live browser GPS coordinates first, falling back only to the last verified
+ * real GPS fix in localStorage (for offline reloads), or null if no GPS fix exists.
  */
 export function resolvePresentGps(options?: {
   timeoutMs?: number;
-  fallback?: { lat: number; lng: number };
-}): Promise<LiveGpsCoords> {
+}): Promise<LiveGpsCoords | null> {
   const timeoutMs = options?.timeoutMs ?? 4500;
-  const cachedOrFallback =
-    getStoredLiveGps() ??
-    (options?.fallback
-      ? { lat: options.fallback.lat, lng: options.fallback.lng, accuracy: null, isGpsLive: false }
-      : { lat: VVIT_CAMPUS.lat, lng: VVIT_CAMPUS.lng, accuracy: null, isGpsLive: false });
+  const cached = getStoredLiveGps();
 
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return Promise.resolve(cachedOrFallback);
+    return Promise.resolve(cached);
   }
 
   return new Promise((resolve) => {
@@ -87,7 +76,7 @@ export function resolvePresentGps(options?: {
         resolve(live);
       },
       () => {
-        resolve(cachedOrFallback);
+        resolve(cached);
       },
       { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 10000 }
     );

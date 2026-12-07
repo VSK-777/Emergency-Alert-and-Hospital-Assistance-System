@@ -34,8 +34,7 @@ import type {
   HardwareTelemetry,
   Hospital,
 } from '../types';
-import { LiveEmergencyMap, OSM_TEST_LOCATION } from '../components/map/LiveEmergencyMap';
-import { VVIT_NEARBY_HOSPITALS } from '../config/vvitLocation';
+import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
 import { StatusBadge } from '../components/common/Badge';
 import {
   buttonClasses,
@@ -76,15 +75,14 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
   const offlineIncidents = useEmergencyStore((s) => s.offlineIncidents);
   const triggerOfflineSosIncident = useEmergencyStore((s) => s.triggerOfflineSosIncident);
   const cancelStoreIncident = useEmergencyStore((s) => s.cancelIncident);
-  const initialGps = useMemo(() => getInitialPresentGps(OSM_TEST_LOCATION), []);
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number }>({
-    lat: initialGps.lat,
-    lng: initialGps.lng,
-  });
-  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(
-    initialGps.accuracy ?? null
+  const initialGps = useMemo(() => getInitialPresentGps(), []);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(
+    initialGps ? { lat: initialGps.lat, lng: initialGps.lng } : null
   );
-  const [isUsingFallbackCoords, setIsUsingFallbackCoords] = useState(!initialGps.isGpsLive);
+  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(
+    initialGps?.accuracy ?? null
+  );
+  const [isUsingCachedCoords, setIsUsingCachedCoords] = useState(Boolean(initialGps));
 
   const [activeEmergency, setActiveEmergency] = useState<EmergencyIncident | null>(null);
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
@@ -100,10 +98,13 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
   const mapSectionRef = useRef<HTMLDivElement | null>(null);
 
   const refreshGpsLocation = useCallback(async () => {
-    const resolved = await resolvePresentGps({ timeoutMs: 4500, fallback: OSM_TEST_LOCATION });
+    const resolved = await resolvePresentGps({ timeoutMs: 4500 });
+    if (!resolved) {
+      return;
+    }
     setUserLocation({ lat: resolved.lat, lng: resolved.lng });
     setLocationAccuracy(resolved.accuracy ?? null);
-    setIsUsingFallbackCoords(!resolved.isGpsLive);
+    setIsUsingCachedCoords(!resolved.isGpsLive);
   }, []);
 
   useEffect(() => {
@@ -115,8 +116,8 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
       const [myIncidents, fetchedHospitals, userContacts, devices] = await Promise.all([
         emergencyApi.getMyIncidents().catch(() => [] as EmergencyIncident[]),
         hospitalApi
-          .getHospitals(userLocation.lat, userLocation.lng)
-          .catch(() => VVIT_NEARBY_HOSPITALS),
+          .getHospitals(userLocation?.lat, userLocation?.lng)
+          .catch(() => [] as Hospital[]),
         contactApi.getContacts().catch(() => [] as EmergencyContact[]),
         deviceApi.getDevices().catch(() => [] as HardwareDevice[]),
       ]);
@@ -127,7 +128,7 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
         null;
       setActiveEmergency(ongoing);
 
-      setHospitals(fetchedHospitals.length > 0 ? fetchedHospitals : VVIT_NEARBY_HOSPITALS);
+      setHospitals(fetchedHospitals);
       setContacts(userContacts);
 
       const myDevice =
@@ -146,7 +147,7 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
     } catch (err) {
       console.error('Failed to load citizen dashboard data:', err);
     }
-  }, [userLocation.lat, userLocation.lng, offlineIncidents]);
+  }, [userLocation?.lat, userLocation?.lng, offlineIncidents]);
 
   useEffect(() => {
     loadData();
@@ -195,22 +196,33 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
         distanceKm:
           typeof h.distanceKm === 'number'
             ? h.distanceKm
-            : haversineDistanceKm(userLocation.lat, userLocation.lng, h.latitude, h.longitude),
+            : userLocation
+            ? haversineDistanceKm(userLocation.lat, userLocation.lng, h.latitude, h.longitude)
+            : null,
       }))
-      .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [hospitals, userLocation.lat, userLocation.lng]);
+      .sort((a, b) => (a.distanceKm ?? Number.MAX_SAFE_INTEGER) - (b.distanceKm ?? Number.MAX_SAFE_INTEGER));
+  }, [hospitals, userLocation]);
 
   const handleTriggerEmergencySos = async () => {
     setIsTriggeringSos(true);
     setSosFeedbackError(null);
 
-    const coords = await resolvePresentGps({
-      timeoutMs: 3500,
-      fallback: { lat: userLocation.lat, lng: userLocation.lng },
-    });
+    const resolvedGps = await resolvePresentGps({ timeoutMs: 3500 });
+    const coords =
+      resolvedGps ??
+      (userLocation ? { lat: userLocation.lat, lng: userLocation.lng, accuracy: locationAccuracy, isGpsLive: false } : null);
+
+    if (!coords) {
+      setIsTriggeringSos(false);
+      setSosFeedbackError(
+        'Live device GPS is required before dispatching an SOS (no hardcoded coordinates). Please allow browser location access and click Update GPS.'
+      );
+      return;
+    }
+
     if (coords.isGpsLive) {
       saveLiveGps(coords);
-      setIsUsingFallbackCoords(false);
+      setIsUsingCachedCoords(false);
     }
     setUserLocation({ lat: coords.lat, lng: coords.lng });
     setLocationAccuracy(coords.accuracy ?? null);
@@ -231,7 +243,7 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
       await loadData();
     } catch (err: any) {
       const status = err?.response?.status as number | undefined;
-      // Offline or unreachable backend: create local offline Accident Zone immediately at present GPS
+      // Offline or unreachable backend: save offline SOS at present GPS
       if (!status || status >= 500 || err?.message === 'OFFLINE_MODE') {
         const offlineInc = triggerOfflineSosIncident({
           source: 'MANUAL_WEB',
@@ -279,8 +291,9 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
         badge={
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-mono text-[var(--text-secondary)]">
             <MapPin className="h-3 w-3 text-[#16B8C8]" />
-            {userLocation.lat.toFixed(4)}, {userLocation.lng.toFixed(4)}
-            {isUsingFallbackCoords ? ' (VVIT Anchor)' : ' (GPS Live)'}
+            {userLocation
+              ? `${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)} (${isUsingCachedCoords ? 'Cached GPS' : 'GPS Live'})`
+              : 'Awaiting GPS Lock'}
           </span>
         }
         actions={
@@ -456,7 +469,7 @@ export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
                   mapSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
                 }
               >
-                View Accident Zone
+                Locate SOS on Map
               </SecondaryButton>
               <SecondaryButton
                 size="sm"

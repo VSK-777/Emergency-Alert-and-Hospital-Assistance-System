@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, PlusCircle } from 'lucide-react';
+import { Building2, Crosshair, PlusCircle } from 'lucide-react';
 import { hospitalApi } from '../api/hospitals';
 import { useEmergencyStore } from '../store/emergencyStore';
 import { useAuthStore } from '../store/authStore';
 import type { Hospital } from '../types';
 import { Modal } from '../components/common/Modal';
-import { VVIT_CAMPUS } from '../config/vvitLocation';
+import { resolvePresentGps } from '../utils/liveGps';
 import {
   EmptyState,
   FormField,
@@ -34,8 +34,8 @@ export const HospitalsPage: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [newAddress, setNewAddress] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newLat, setNewLat] = useState<number>(VVIT_CAMPUS.lat);
-  const [newLng, setNewLng] = useState<number>(VVIT_CAMPUS.lng);
+  const [newLat, setNewLat] = useState<string>('');
+  const [newLng, setNewLng] = useState<string>('');
 
   const canManageHospitals = user?.role === 'ADMIN';
   const isHospitalStaff = user?.role === 'HOSPITAL_STAFF';
@@ -77,13 +77,16 @@ export const HospitalsPage: React.FC = () => {
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedLat = parseFloat(newLat);
+    const parsedLng = parseFloat(newLng);
+    if (Number.isNaN(parsedLat) || Number.isNaN(parsedLng)) return;
     try {
       await hospitalApi.createHospital({
         name: newName,
         address: newAddress,
         phoneNumber: newPhone,
-        latitude: newLat,
-        longitude: newLng,
+        latitude: parsedLat,
+        longitude: parsedLng,
         emergencyCapacity: 30,
         availableIcus: 6,
         availableAmbulances: 3,
@@ -93,6 +96,8 @@ export const HospitalsPage: React.FC = () => {
       setNewName('');
       setNewAddress('');
       setNewPhone('');
+      setNewLat('');
+      setNewLng('');
     } catch (err) {
       console.error('Failed to create hospital:', err);
     }
@@ -260,27 +265,51 @@ export const HospitalsPage: React.FC = () => {
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-3.5">
-            <FormField label="Latitude" htmlFor="hospNewLat" required>
-              <FormInput
-                id="hospNewLat"
-                type="number"
-                step="any"
-                value={newLat}
-                onChange={(e) => setNewLat(parseFloat(e.target.value))}
-                required
-              />
-            </FormField>
-            <FormField label="Longitude" htmlFor="hospNewLng" required>
-              <FormInput
-                id="hospNewLng"
-                type="number"
-                step="any"
-                value={newLng}
-                onChange={(e) => setNewLng(parseFloat(e.target.value))}
-                required
-              />
-            </FormField>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                Facility GPS Coordinates
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  resolvePresentGps({ timeoutMs: 4500 }).then((gps) => {
+                    if (gps) {
+                      setNewLat(gps.lat.toFixed(6));
+                      setNewLng(gps.lng.toFixed(6));
+                    }
+                  });
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] dark:text-[#38BDF8] hover:underline"
+              >
+                <Crosshair className="h-3 w-3" />
+                Use My Live GPS
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3.5">
+              <FormField label="Latitude" htmlFor="hospNewLat" required>
+                <FormInput
+                  id="hospNewLat"
+                  type="number"
+                  step="any"
+                  value={newLat}
+                  onChange={(e) => setNewLat(e.target.value)}
+                  placeholder="Enter GPS latitude"
+                  required
+                />
+              </FormField>
+              <FormField label="Longitude" htmlFor="hospNewLng" required>
+                <FormInput
+                  id="hospNewLng"
+                  type="number"
+                  step="any"
+                  value={newLng}
+                  onChange={(e) => setNewLng(e.target.value)}
+                  placeholder="Enter GPS longitude"
+                  required
+                />
+              </FormField>
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--border-color)]">

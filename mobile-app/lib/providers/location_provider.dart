@@ -2,7 +2,6 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../core/constants/vvit_constants.dart';
 
 bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
 const _kLastLatKey = 'last_live_gps_lat_v1';
@@ -10,8 +9,8 @@ const _kLastLngKey = 'last_live_gps_lng_v1';
 const _kLastAccKey = 'last_live_gps_acc_v1';
 
 class LocationState {
-  final double latitude;
-  final double longitude;
+  final double? latitude;
+  final double? longitude;
   final double? accuracyMeters;
   final bool isGpsLive;
   final bool permissionDenied;
@@ -20,8 +19,8 @@ class LocationState {
   final String? statusMessage;
 
   const LocationState({
-    this.latitude = VvitConstants.campusLatitude,
-    this.longitude = VvitConstants.campusLongitude,
+    this.latitude,
+    this.longitude,
     this.accuracyMeters,
     this.isGpsLive = false,
     this.permissionDenied = false,
@@ -29,6 +28,12 @@ class LocationState {
     this.isLoading = false,
     this.statusMessage,
   });
+
+  bool get hasFix =>
+      latitude != null &&
+      longitude != null &&
+      !latitude!.isNaN &&
+      !longitude!.isNaN;
 
   LocationState copyWith({
     double? latitude,
@@ -72,7 +77,7 @@ class LocationNotifier extends StateNotifier<LocationState> {
           latitude: lat,
           longitude: lng,
           accuracyMeters: acc,
-          isGpsLive: true,
+          isGpsLive: false,
         );
       }
     } catch (_) {}
@@ -181,9 +186,9 @@ class LocationNotifier extends StateNotifier<LocationState> {
 
       state = state.copyWith(
         isLoading: false,
-        statusMessage: state.isGpsLive
-            ? 'GPS refresh timed out. Using cached device GPS.'
-            : 'GPS signal unavailable. Using regional anchor until lock.',
+        statusMessage: state.hasFix
+            ? 'GPS refresh timed out. Retaining last verified device GPS.'
+            : 'GPS signal unavailable. Enable location access for live coordinates.',
       );
     }
   }

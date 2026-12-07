@@ -29,7 +29,7 @@ React Web App (Vite SaaS) ──────────────────
 - **Hibernate DDL Policy:** `spring.jpa.hibernate.ddl-auto=validate` (Strict validation against Flyway migrations)
 - **Security Boundary:** The Spring Boot backend is the sole authority communicating with PostgreSQL. Neither the browser nor mobile apps hold database credentials.
 
-- **Hardware Telemetry & SSE Synchronization:** Accepts real-time ESP32 telemetry & emergency alerts (`10s` `STATE_COUNTDOWN` -> `STATE_EMERGENCY_ALERT`) and offline-queued SOS submissions with `idempotencyKey` deduplication, streaming live updates to web/mobile Accident Zone maps via Server-Sent Events (`/api/v1/emergencies/stream`).
+- **Hardware Telemetry & SSE Synchronization:** Accepts real-time ESP32 telemetry & emergency alerts (`10s` `STATE_COUNTDOWN` -> `STATE_EMERGENCY_ALERT`) and offline-queued SOS submissions with `idempotencyKey` deduplication, streaming live SOS coordinates to web/mobile maps via Server-Sent Events (`/api/v1/emergencies/stream`).
 
 ---
 

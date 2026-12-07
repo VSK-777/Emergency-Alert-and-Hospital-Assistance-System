@@ -85,6 +85,7 @@ AccidentZoneEntry? buildSimAccidentZoneEntry(
     return null;
   }
   final site = sim.resolveSite(loc);
+  if (site == null) return null;
   final isCount = sim.fsmState == SimFsmState.countdown;
   return AccidentZoneEntry(
     id: 'sim-lab-accident-zone',
@@ -129,12 +130,12 @@ List<AccidentZoneEntry> collectActiveAccidentZones({
     addIncident(inc);
   }
 
-  // Show an immediate Accident Zone while phone/hardware SOS countdown is running
-  if (emergency.isCountingDown) {
+  // Show an immediate SOS beacon while phone/hardware SOS countdown is running
+  if (emergency.isCountingDown && loc.hasFix) {
     final src = emergency.pendingSource ?? 'MOBILE_SOS';
     byId['pending-sos-countdown'] = AccidentZoneEntry(
       id: 'pending-sos-countdown',
-      point: LatLng(loc.latitude, loc.longitude),
+      point: LatLng(loc.latitude!, loc.longitude!),
       sourceCode: src,
       sourceLabel: formatAccidentZoneSourceLabel(src),
       status: 'COUNTDOWN (${emergency.countdownSeconds}s)',
@@ -157,35 +158,13 @@ List<AccidentZoneEntry> collectActiveAccidentZones({
   return byId.values.toList();
 }
 
-/// Outer 500m emergency perimeter + inner 120m high-impact core circles.
+/// Red circular perimeter/critical overlays are intentionally removed so maps show
+/// clean SOS beacons at the exact live GPS coordinate without hardcoded radii.
 List<CircleMarker> buildAccidentZoneCircles(
   List<AccidentZoneEntry> zones,
   Color dangerColor,
 ) {
-  final circles = <CircleMarker>[];
-  for (final z in zones) {
-    circles.add(
-      CircleMarker(
-        point: z.point,
-        useRadiusInMeter: true,
-        radius: 500,
-        color: dangerColor.withValues(alpha: 0.18),
-        borderStrokeWidth: 2.5,
-        borderColor: dangerColor,
-      ),
-    );
-    circles.add(
-      CircleMarker(
-        point: z.point,
-        useRadiusInMeter: true,
-        radius: 120,
-        color: dangerColor.withValues(alpha: 0.34),
-        borderStrokeWidth: 2.0,
-        borderColor: const Color(0xFF991B1B),
-      ),
-    );
-  }
-  return circles;
+  return const <CircleMarker>[];
 }
 
 /// High-visibility labeled beacon markers centered directly over each accident zone.
@@ -247,7 +226,7 @@ List<Marker> buildAccidentZoneMarkers(
                       ],
                     ),
                     child: Text(
-                      'ACCIDENT ZONE · ${z.sourceLabel}',
+                      z.sourceLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -268,9 +247,9 @@ List<Marker> buildAccidentZoneMarkers(
 }
 
 /// Compact embeddable map widget for Simulation Lab & SOS confirmation cards
-/// so users immediately see the 500m Accident Zone perimeter in-context.
+/// displaying the live SOS pin and nearby hospitals without hardcoded overlays.
 class EmbeddedAccidentZoneMap extends StatefulWidget {
-  final LatLng center;
+  final LatLng? center;
   final AccidentZoneEntry? activeZone;
   final List<HospitalModel> hospitals;
   final double height;
@@ -278,7 +257,7 @@ class EmbeddedAccidentZoneMap extends StatefulWidget {
 
   const EmbeddedAccidentZoneMap({
     super.key,
-    required this.center,
+    this.center,
     this.activeZone,
     this.hospitals = const [],
     this.height = 210,
@@ -291,19 +270,23 @@ class EmbeddedAccidentZoneMap extends StatefulWidget {
 }
 
 class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
+  static const LatLng _neutralOverviewCenter = LatLng(20.5937, 78.9629);
   final MapController _controller = MapController();
 
   @override
   void didUpdateWidget(covariant EmbeddedAccidentZoneMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final nextPoint = widget.activeZone?.point ?? widget.center;
-    final prevPoint = oldWidget.activeZone?.point ?? oldWidget.center;
+    final nextPoint = widget.activeZone?.point ?? widget.center ?? _neutralOverviewCenter;
+    final prevPoint = oldWidget.activeZone?.point ?? oldWidget.center ?? _neutralOverviewCenter;
     if (nextPoint.latitude != prevPoint.latitude ||
         nextPoint.longitude != prevPoint.longitude ||
         (widget.activeZone != null && oldWidget.activeZone == null)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          _controller.move(nextPoint, widget.activeZone != null ? 15.0 : 14.0);
+          final targetZoom = widget.activeZone != null
+              ? 15.0
+              : (widget.center != null ? 14.0 : 4.5);
+          _controller.move(nextPoint, targetZoom);
         }
       });
     }
@@ -315,7 +298,8 @@ class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
     final zones = widget.activeZone != null
         ? [widget.activeZone!]
         : const <AccidentZoneEntry>[];
-    final targetCenter = widget.activeZone?.point ?? widget.center;
+    final hasCenter = widget.activeZone != null || widget.center != null;
+    final targetCenter = widget.activeZone?.point ?? widget.center ?? _neutralOverviewCenter;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
@@ -335,7 +319,9 @@ class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
               mapController: _controller,
               options: MapOptions(
                 initialCenter: targetCenter,
-                initialZoom: widget.activeZone != null ? 15.0 : 14.0,
+                initialZoom: widget.activeZone != null
+                    ? 15.0
+                    : (widget.center != null ? 14.0 : 4.5),
                 backgroundColor: c.surfaceSecondary,
               ),
               children: [
@@ -347,15 +333,11 @@ class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
                     userAgentPackageName:
                         'net.vvit.csp.emergency_assistance_app',
                   ),
-                if (zones.isNotEmpty)
-                  CircleLayer(
-                    circles: buildAccidentZoneCircles(zones, c.danger),
-                  ),
                 MarkerLayer(
                   markers: [
-                    if (zones.isEmpty)
+                    if (zones.isEmpty && widget.center != null)
                       Marker(
-                        point: widget.center,
+                        point: widget.center!,
                         width: 34,
                         height: 34,
                         child: Container(
@@ -426,8 +408,10 @@ class _EmbeddedAccidentZoneMapState extends State<EmbeddedAccidentZoneMap> {
                           Flexible(
                             child: Text(
                               widget.activeZone != null
-                                  ? 'ACCIDENT ZONE · 500m'
-                                  : 'GPS ${targetCenter.latitude.toStringAsFixed(4)}, ${targetCenter.longitude.toStringAsFixed(4)}',
+                                  ? 'LIVE SOS · ${widget.activeZone!.sourceLabel}'
+                                  : hasCenter
+                                      ? 'GPS ${targetCenter.latitude.toStringAsFixed(4)}, ${targetCenter.longitude.toStringAsFixed(4)}'
+                                      : 'Awaiting Live GPS Fix',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

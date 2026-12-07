@@ -35,7 +35,7 @@ ESP32 Firmware (IMU & BLE GATT) ──Bluetooth LE──> Mobile App (Flutter) �
 - **Local Persistence & GPS:**
   - `flutter_secure_storage` for encrypted JWT credentials
   - `shared_preferences` for last known live GPS fix persistence, offline pending SOS incident queue (`offline_pending_sos_v1`), cached contacts, and medical profiles
-- **Mapping & Accident Zones:** OpenStreetMap (`flutter_map` 7.0 + `latlong2`) with `OfflineVectorGridLayer` local backdrop and concentric `500m`/`120m` Accident Zones across `LiveMapScreen`, `SosScreen`, and `SimulationScreen`
+- **Mapping & Live SOS Markers:** OpenStreetMap (`flutter_map` 7.0 + `latlong2`) with `OfflineVectorGridLayer` local backdrop and live GPS SOS beacons across `LiveMapScreen`, `SosScreen`, and `SimulationScreen` (zero hardcoded red circle overlays or hardcoded default coordinates)
 - **Offline First Aid:** Authoritative emergency first-aid knowledge base (`assets/first_aid.json`) complying with Red Cross and WHO guidelines
 - **ESP32 Hardware Integration:** Real-time `20B` (`0xAA`) telemetry & `19B` (`0xEE`) emergency parser over BLE GATT with a 10-second BLE hardware countdown window
 
@@ -46,7 +46,7 @@ ESP32 Firmware (IMU & BLE GATT) ──Bluetooth LE──> Mobile App (Flutter) �
 ### 1. Offline-First Emergency SOS (Dynamic Present GPS)
 - Always-enabled emergency SOS trigger using present device GPS (`LocationNotifier` with `Geolocator.getLastKnownPosition()` and `SharedPreferences` last-fix recovery).
 - 5-second manual phone safety countdown (or **10-second** countdown when synced with ESP32 BLE GPIO 25 buzzer alarm).
-- Local offline SOS creation immediately displays a **500m Accident Zone** on `SosScreen` and `LiveMapScreen`, persists locally when offline, and auto-syncs to Spring Boot once network connectivity returns.
+- Local offline SOS creation immediately plots the present-GPS SOS beacon on `SosScreen` and `LiveMapScreen` (requiring real or cached live GPS without hardcoded fallback coordinates), persists locally when offline, and auto-syncs to Spring Boot once network connectivity returns.
 
 ### 2. Durable Local Storage & Sync Engine
 - Every offline SOS incident is persisted to local device storage (`SharedPreferences`) prior to server confirmation.
@@ -71,7 +71,7 @@ ESP32 Firmware (IMU & BLE GATT) ──Bluetooth LE──> Mobile App (Flutter) �
 
 ### 5. Hardware Sensor Hub & CSP Simulation Lab
 - Active connection health indicator with paired ESP32 accident detection hardware over BLE GATT.
-- **CSP Prototype Simulation (`SimulationScreen`):** Interactive 20 Hz IMU/MAX30102 simulation defaulting to present device GPS (`LIVE_GPS`), 10-second `GPIO 25` buzzer countdown, `20B`/`19B` BLE packet inspection, 10-slot FIFO dead-zone buffer, and embedded Accident Zone map preview.
+- **CSP Prototype Simulation (`SimulationScreen`):** Interactive 20 Hz IMU/MAX30102 simulation defaulting to present device GPS (`LIVE_GPS`), 10-second `GPIO 25` buzzer countdown, `20B`/`19B` BLE packet inspection, 10-slot FIFO dead-zone buffer, and embedded SOS map preview.
 
 ---
 

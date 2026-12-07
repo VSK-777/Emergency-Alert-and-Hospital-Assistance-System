@@ -142,20 +142,24 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                       ),
                       const SizedBox(height: 14),
                       EmbeddedAccidentZoneMap(
-                        center: LatLng(loc.latitude, loc.longitude),
-                        activeZone: AccidentZoneEntry(
-                          id: 'pending-sos-countdown',
-                          point: LatLng(loc.latitude, loc.longitude),
-                          sourceCode: state.pendingSource ?? 'MOBILE_SOS',
-                          sourceLabel: formatAccidentZoneSourceLabel(
-                            state.pendingSource ?? 'MOBILE_SOS',
-                          ),
-                          status: 'COUNTDOWN (${state.countdownSeconds}s)',
-                          reason:
-                              state.pendingReason ?? 'Phone SOS Countdown Active',
-                          isCountingDown: true,
-                          countdownSeconds: state.countdownSeconds,
-                        ),
+                        center: loc.hasFix
+                            ? LatLng(loc.latitude!, loc.longitude!)
+                            : null,
+                        activeZone: loc.hasFix
+                            ? AccidentZoneEntry(
+                                id: 'pending-sos-countdown',
+                                point: LatLng(loc.latitude!, loc.longitude!),
+                                sourceCode: state.pendingSource ?? 'MOBILE_SOS',
+                                sourceLabel: formatAccidentZoneSourceLabel(
+                                  state.pendingSource ?? 'MOBILE_SOS',
+                                ),
+                                status: 'COUNTDOWN (${state.countdownSeconds}s)',
+                                reason: state.pendingReason ??
+                                    'Phone SOS Countdown Active',
+                                isCountingDown: true,
+                                countdownSeconds: state.countdownSeconds,
+                              )
+                            : null,
                         hospitals: hospitals,
                         height: 190,
                         onOpenFullMap: () => context.push('/map'),
@@ -249,9 +253,11 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                loc.isGpsLive
-                                    ? 'Live Present GPS: ${loc.latitude.toStringAsFixed(5)}, ${loc.longitude.toStringAsFixed(5)}'
-                                    : 'GPS Cached Anchor: ${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}',
+                                loc.hasFix
+                                    ? (loc.isGpsLive
+                                          ? 'Live Present GPS: ${loc.latitude!.toStringAsFixed(5)}, ${loc.longitude!.toStringAsFixed(5)}'
+                                          : 'Cached Real GPS: ${loc.latitude!.toStringAsFixed(4)}, ${loc.longitude!.toStringAsFixed(4)}')
+                                    : 'GPS Pending — Tap Refresh before SOS',
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: c.textSecondary,
@@ -285,7 +291,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Offline Mode: SOS will immediately plot the 500m Accident Zone at your present GPS and auto-sync when online.',
+                                  'Offline Mode: SOS will save at your present GPS pin and auto-sync when online.',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w600,

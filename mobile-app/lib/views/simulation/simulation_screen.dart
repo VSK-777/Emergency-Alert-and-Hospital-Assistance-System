@@ -175,7 +175,7 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
                         '2. Gateway',
                         sim.linkMode == SimNetworkLinkMode.deadZoneOffline
                             ? 'Offline (${sim.queuedOfflineCount})'
-                            : resolvedSite.name,
+                            : (resolvedSite?.name ?? 'GPS Pending'),
                         c.blue,
                       ),
                       const SizedBox(width: 6),
@@ -395,7 +395,7 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
     SimulationState sim,
     SimulationNotifier notifier,
     LocationState loc,
-    SurveyVillageSite resolvedSite,
+    SurveyVillageSite? resolvedSite,
     List<RankedHospitalMatch> rankedHospitals,
     RankedHospitalMatch? primaryHospital,
   ) {
@@ -459,7 +459,9 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                '${resolvedSite.lat.toStringAsFixed(4)}° N, ${resolvedSite.lng.toStringAsFixed(4)}° E — ${resolvedSite.contextNote}',
+                resolvedSite != null
+                    ? '${resolvedSite.lat.toStringAsFixed(4)}° N, ${resolvedSite.lng.toStringAsFixed(4)}° E — ${resolvedSite.contextNote}'
+                    : 'GPS not locked yet — tap Refresh GPS or choose a user-picked benchmark site above.',
                 style: TextStyle(fontSize: 11.5, color: c.textSecondary),
               ),
               const SizedBox(height: 10),
@@ -501,12 +503,14 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SectionHeader(
-                title: 'Accident Zone Spatial Map',
-                subtitle: '500m emergency perimeter for active lab SOS',
+                title: 'Live SOS Spatial Map',
+                subtitle: 'Pulsing red SOS marker at exact simulated GPS coordinate',
               ),
               const SizedBox(height: 8),
               EmbeddedAccidentZoneMap(
-                center: LatLng(resolvedSite.lat, resolvedSite.lng),
+                center: resolvedSite != null
+                    ? LatLng(resolvedSite.lat, resolvedSite.lng)
+                    : null,
                 activeZone: buildSimAccidentZoneEntry(
                   sim,
                   loc: loc,
@@ -526,7 +530,9 @@ class _SimulationScreenState extends ConsumerState<SimulationScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SectionHeader(
-                title: 'Nearest Hospitals (${resolvedSite.name})',
+                title: resolvedSite != null
+                    ? 'Nearest Hospitals (${resolvedSite.name})'
+                    : 'Nearest Hospitals (Awaiting GPS)',
                 subtitle: 'Ranked by Haversine distance & transit ETA',
               ),
               const SizedBox(height: 8),

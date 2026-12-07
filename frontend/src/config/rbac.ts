@@ -34,7 +34,7 @@ export const PORTAL_DEFINITIONS: Record<PortalKey, PortalDefinition> = {
     allowedRoles: ['CITIZEN', 'RESPONDER'],
     canSelfRegister: true,
     allowsCapabilities: [
-      'One-tap Present-GPS SOS trigger (works online & locally offline) + live 500m Accident Zone map',
+      'One-tap Present-GPS SOS trigger (works online & locally offline) + live SOS locator map',
       'Unified Digital Medical ID, blood group, allergies, emergency contacts, medical uploads & personal invoices',
       'Integrated Field Responder Mode tab (claim nearby unclaimed emergencies & mission lifecycle for responder accounts)',
       'Personal ESP32 / smartwatch pairing, BLE & live vitals telemetry, AI First-Aid guidance, and Prototype Simulation Lab',

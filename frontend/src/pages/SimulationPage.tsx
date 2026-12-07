@@ -38,7 +38,6 @@ import {
 } from 'recharts';
 import { hospitalApi } from '../api/hospitals';
 import type { EmergencyIncident, Hospital } from '../types';
-import { VVIT_NEARBY_HOSPITALS } from '../config/vvitLocation';
 import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
 import { useSimulationStore } from '../store/simulationStore';
 import { getInitialPresentGps, resolvePresentGps, type LiveGpsCoords } from '../utils/liveGps';
@@ -181,13 +180,13 @@ export const SimulationPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SimWorkspaceTab>('care');
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 3>(1);
   const [audioEnabled, setAudioEnabled] = useState(false);
-  const [liveGps, setLiveGps] = useState<LiveGpsCoords>(() => getInitialPresentGps());
+  const [liveGps, setLiveGps] = useState<LiveGpsCoords | null>(() => getInitialPresentGps());
   const [selectedSiteId, setSelectedSiteId] = useState<string>('LIVE_GPS');
   const [linkMode, setLinkMode] = useState<NetworkLinkMode>('BLE_AND_CELLULAR');
   const [fingerDetected, setFingerDetected] = useState(true);
   const [vitalsPreset, setVitalsPreset] = useState<VitalsPreset>('NORMAL');
   const [customImpactG, setCustomImpactG] = useState<number>(3.85);
-  const [hospitals, setHospitals] = useState<Hospital[]>(VVIT_NEARBY_HOSPITALS);
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
 
   const [fsmState, setFsmState] = useState<AccidentFsmState>('NORMAL_MONITORING');
   const [stateProgressPct, setStateProgressPct] = useState<number>(0);
@@ -223,7 +222,7 @@ export const SimulationPage: React.FC = () => {
     fingerDetected,
     vitalsPreset,
     selectedSiteId,
-    liveGpsIsLive: liveGps.isGpsLive,
+    liveGpsIsLive: Boolean(liveGps?.isGpsLive),
   });
 
   useEffect(() => {
@@ -234,7 +233,7 @@ export const SimulationPage: React.FC = () => {
       fingerDetected,
       vitalsPreset,
       selectedSiteId,
-      liveGpsIsLive: liveGps.isGpsLive,
+      liveGpsIsLive: Boolean(liveGps?.isGpsLive),
     };
   }, [
     speedMultiplier,
@@ -243,11 +242,13 @@ export const SimulationPage: React.FC = () => {
     fingerDetected,
     vitalsPreset,
     selectedSiteId,
-    liveGps.isGpsLive,
+    liveGps?.isGpsLive,
   ]);
 
   useEffect(() => {
-    resolvePresentGps({ timeoutMs: 4500 }).then(setLiveGps);
+    resolvePresentGps({ timeoutMs: 4500 }).then((resolved) => {
+      if (resolved) setLiveGps(resolved);
+    });
     hospitalApi
       .getHospitals()
       .then((list) => {
@@ -258,23 +259,24 @@ export const SimulationPage: React.FC = () => {
 
   const selectedSite = useMemo(() => {
     if (selectedSiteId === 'LIVE_GPS') {
+      if (!liveGps) return null;
       return {
         id: 'LIVE_GPS',
-        name: liveGps.isGpsLive ? 'Present GPS Location' : 'Local Device GPS',
+        name: liveGps.isGpsLive ? 'Present GPS Location' : 'Cached Device GPS',
         mandal: liveGps.isGpsLive ? 'Live Geolocation' : 'Cached Coordinates',
         lat: liveGps.lat,
         lng: liveGps.lng,
         householdsSurveyed: 0,
         contextNote: liveGps.isGpsLive
           ? 'Live browser GPS coordinates detected from your device.'
-          : 'Using last known coordinates (allow location permission for live GPS).',
+          : 'Using last verified browser GPS fix (allow location permission for live refresh).',
       };
     }
-    return CSP_SURVEY_SITES.find((s) => s.id === selectedSiteId) || CSP_SURVEY_SITES[0];
+    return CSP_SURVEY_SITES.find((s) => s.id === selectedSiteId) || null;
   }, [selectedSiteId, liveGps]);
 
   const rankedHospitals = useMemo(
-    () => rankHospitalsForSite(selectedSite, hospitals),
+    () => (selectedSite ? rankHospitalsForSite(selectedSite, hospitals) : []),
     [selectedSite, hospitals]
   );
   const primaryHospital = rankedHospitals[0];
@@ -788,10 +790,10 @@ export const SimulationPage: React.FC = () => {
   const isZoneActive = fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT';
 
   const simZoneIncident = useMemo<EmergencyIncident | null>(() => {
-    if (!isZoneActive || !simIncidentCreatedAt) return null;
+    if (!isZoneActive || !simIncidentCreatedAt || !selectedSite) return null;
     return {
       id: 'sim-lab-accident-zone',
-      patientName: 'Simulation Lab Subject (VVIT Prototype)',
+      patientName: 'Simulation Lab Subject (Live GPS)',
       source: 'SIMULATION_LAB',
       status: fsmState === 'COUNTDOWN' ? 'PENDING' : 'HOSPITAL_NOTIFIED',
       latitude: selectedSite.lat,
@@ -799,7 +801,7 @@ export const SimulationPage: React.FC = () => {
       accuracyMeters: 12,
       detectionReason:
         fsmState === 'COUNTDOWN'
-          ? `Lab Accident Zone (${peakAccelG.toFixed(2)}g) — ${countdownSec}s Buzzer Countdown at ${selectedSite.name}`
+          ? `Lab SOS (${peakAccelG.toFixed(2)}g) — ${countdownSec}s Buzzer Countdown at ${selectedSite.name}`
           : `Lab Crash SOS (${peakAccelG.toFixed(2)}g) — ${selectedSite.name}`,
       detectionScore: 0.99,
       assignedHospitalId: primaryHospital?.hospital.id,
@@ -810,9 +812,7 @@ export const SimulationPage: React.FC = () => {
     isZoneActive,
     simIncidentCreatedAt,
     fsmState,
-    selectedSite.lat,
-    selectedSite.lng,
-    selectedSite.name,
+    selectedSite,
     peakAccelG,
     countdownSec,
     primaryHospital?.hospital.id,
@@ -951,7 +951,7 @@ export const SimulationPage: React.FC = () => {
             <div className="min-w-0">
               <p className="font-bold text-[var(--text-primary)] truncate">2. Mobile Gateway</p>
               <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                {selectedSite.name} ·{' '}
+                {selectedSite?.name || 'Awaiting GPS'} ·{' '}
                 {linkMode === 'DEAD_ZONE_OFFLINE'
                   ? `Offline (${queuedOfflineCount}/10 queued)`
                   : linkMode === 'WIFI_DIRECT'
@@ -1322,7 +1322,9 @@ export const SimulationPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setSelectedSiteId('LIVE_GPS');
-                        resolvePresentGps({ timeoutMs: 4500 }).then(setLiveGps);
+                        resolvePresentGps({ timeoutMs: 4500 }).then((resolved) => {
+                          if (resolved) setLiveGps(resolved);
+                        });
                       }}
                       className="text-[11px] font-semibold text-[#2563EB] dark:text-[#38BDF8] hover:underline"
                     >
@@ -1334,7 +1336,9 @@ export const SimulationPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setSelectedSiteId('LIVE_GPS');
-                        resolvePresentGps({ timeoutMs: 4500 }).then(setLiveGps);
+                        resolvePresentGps({ timeoutMs: 4500 }).then((resolved) => {
+                          if (resolved) setLiveGps(resolved);
+                        });
                       }}
                       className={cn(
                         'rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors',
@@ -1343,7 +1347,7 @@ export const SimulationPage: React.FC = () => {
                           : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
                       )}
                     >
-                      Present GPS ({liveGps.isGpsLive ? 'Live' : 'Cached'})
+                      Present GPS ({liveGps ? (liveGps.isGpsLive ? 'Live' : 'Cached') : 'Tap to Lock'})
                     </button>
                     {CSP_SURVEY_SITES.map((site) => (
                       <button
@@ -1362,10 +1366,16 @@ export const SimulationPage: React.FC = () => {
                     ))}
                   </div>
                   <p className="text-[11.5px] text-[var(--text-secondary)]">
-                    <strong>
-                      {selectedSite.lat.toFixed(4)}° N, {selectedSite.lng.toFixed(4)}° E
-                    </strong>{' '}
-                    — {selectedSite.contextNote}
+                    {selectedSite ? (
+                      <>
+                        <strong>
+                          {selectedSite.lat.toFixed(4)}° N, {selectedSite.lng.toFixed(4)}° E
+                        </strong>{' '}
+                        — {selectedSite.contextNote}
+                      </>
+                    ) : (
+                      'GPS not locked yet. Allow browser location permission or select a benchmark location above.'
+                    )}
                   </p>
                 </div>
 
@@ -1423,27 +1433,27 @@ export const SimulationPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Live Simulated Accident Zone Map */}
+              {/* Live Simulated SOS Spatial Map */}
               <div className="space-y-2.5 pb-5 border-b border-[var(--border-color)]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
                       <MapPin className="h-3.5 w-3.5 text-[#DC2626]" />
-                      Live Accident Zone &amp; Hospital Spatial Map ({selectedSite.name})
+                      Live SOS &amp; Hospital Spatial Map ({selectedSite?.name || 'Awaiting GPS'})
                     </h3>
                     <p className="text-[11.5px] text-[var(--text-secondary)]">
                       {simZoneIncident
-                        ? 'Red 500m perimeter circle marks the active simulated crash site across all app maps.'
-                        : 'Trigger a crash scenario above to plot the 500m red Accident Zone and route to the nearest trauma hospital.'}
+                        ? 'Pulsing red SOS marker pinpoints the exact simulated crash GPS across all app maps.'
+                        : 'Trigger a crash scenario above to plot the simulated SOS pin at exact GPS and route to the nearest trauma hospital.'}
                     </p>
                   </div>
                 </div>
                 <LiveEmergencyMap
                   incidents={simZoneIncident ? [simZoneIncident] : []}
                   hospitals={hospitals}
-                  userLocation={{ lat: selectedSite.lat, lng: selectedSite.lng }}
+                  userLocation={selectedSite ? { lat: selectedSite.lat, lng: selectedSite.lng } : null}
                   userLocationAccuracy={25}
-                  initialCenter={[selectedSite.lat, selectedSite.lng]}
+                  initialCenter={selectedSite ? [selectedSite.lat, selectedSite.lng] : undefined}
                   initialZoom={13}
                   height="320px"
                 />
@@ -1453,7 +1463,7 @@ export const SimulationPage: React.FC = () => {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                    Nearest Trauma Hospitals from {selectedSite.name}
+                    Nearest Trauma Hospitals{selectedSite ? ` from ${selectedSite.name}` : ''}
                   </h3>
                   <div className="space-y-2">
                     {rankedHospitals.map((match, idx) => (

@@ -218,16 +218,16 @@ export const LiveEmergenciesPage: React.FC = () => {
         }
       />
 
-      {/* Live Accident Zones Spatial View */}
+      {/* Live SOS Spatial View */}
       <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
               <MapPin className="h-4 w-4 text-[#DC2626]" />
-              Live Accident Zones Map
+              Live SOS Incidents Map
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              Real-time 500m emergency perimeter across active Phone SOS, Web SOS, ESP32, and Lab triggers.
+              Real-time SOS locations across active Phone SOS, Web SOS, ESP32, and Lab triggers.
             </p>
           </div>
         </div>

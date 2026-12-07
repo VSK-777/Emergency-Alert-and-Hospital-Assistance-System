@@ -16,7 +16,7 @@ import { useEmergencyStore } from '../store/emergencyStore';
 import type { EmergencyIncident, Responder } from '../types';
 import { StatusBadge } from '../components/common/Badge';
 import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
-import { VVIT_CAMPUS } from '../config/vvitLocation';
+import { getInitialPresentGps, resolvePresentGps } from '../utils/liveGps';
 import {
   buttonClasses,
   EmergencyAlertBanner,
@@ -89,34 +89,24 @@ export const ResponderDashboardPage: React.FC<ResponderDashboardPageProps> = ({
   const handleToggleAvailability = async () => {
     const nextState = !isAvailable;
     setIsAvailable(nextState);
+    setActionError(null);
     try {
-      if (navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
-          async (pos) => {
-            const updated = await responderApi.updateAvailability(
-              nextState,
-              pos.coords.latitude,
-              pos.coords.longitude
-            );
-            setResponder(updated);
-          },
-          async () => {
-            const updated = await responderApi.updateAvailability(
-              nextState,
-              VVIT_CAMPUS.lat,
-              VVIT_CAMPUS.lng
-            );
-            setResponder(updated);
-          }
+      const gps = await resolvePresentGps({ timeoutMs: 4500 });
+      const lat =
+        gps?.lat ?? (responder?.latitude && responder?.longitude ? responder.latitude : null);
+      const lng =
+        gps?.lng ?? (responder?.latitude && responder?.longitude ? responder.longitude : null);
+
+      if (lat == null || lng == null) {
+        setIsAvailable(!nextState);
+        setActionError(
+          'Location access is required to broadcast live responder availability (no hardcoded coordinates).'
         );
-      } else {
-        const updated = await responderApi.updateAvailability(
-          nextState,
-          VVIT_CAMPUS.lat,
-          VVIT_CAMPUS.lng
-        );
-        setResponder(updated);
+        return;
       }
+
+      const updated = await responderApi.updateAvailability(nextState, lat, lng);
+      setResponder(updated);
     } catch {
       setIsAvailable(!nextState);
       setActionError('Failed to update availability status.');
@@ -320,11 +310,14 @@ export const ResponderDashboardPage: React.FC<ResponderDashboardPageProps> = ({
           actions={
             <>
               <a
-                href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${
-                  responder?.latitude || VVIT_CAMPUS.lat
-                },${responder?.longitude || VVIT_CAMPUS.lng};${activeAssignment.latitude},${
-                  activeAssignment.longitude
-                }`}
+                href={(() => {
+                  const stored = getInitialPresentGps();
+                  const origLat = responder?.latitude ?? stored?.lat;
+                  const origLng = responder?.longitude ?? stored?.lng;
+                  return origLat != null && origLng != null
+                    ? `https://www.openstreetmap.org/directions?from=${origLat},${origLng}&to=${activeAssignment.latitude},${activeAssignment.longitude}`
+                    : `https://www.openstreetmap.org/?mlat=${activeAssignment.latitude}&mlon=${activeAssignment.longitude}#map=16/${activeAssignment.latitude}/${activeAssignment.longitude}`;
+                })()}
                 target="_blank"
                 rel="noreferrer"
                 className={buttonClasses({ variant: 'success', size: 'sm' })}
@@ -419,16 +412,16 @@ export const ResponderDashboardPage: React.FC<ResponderDashboardPageProps> = ({
         </EmergencyAlertBanner>
       )}
 
-      {/* Live Accident Zone & Nearby Alerts Map */}
+      {/* Live SOS & Nearby Alerts Map */}
       <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
               <MapPin className="h-4 w-4 text-[#DC2626]" />
-              Live Accident Zones &amp; Responder Navigation Map
+              Live SOS &amp; Responder Navigation Map
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              500m emergency perimeter highlights active SOS locations triggered via phone, web, or lab.
+              Real-time SOS pins triggered from live phone, web, hardware, or simulation coordinates.
             </p>
           </div>
         </div>
@@ -437,7 +430,7 @@ export const ResponderDashboardPage: React.FC<ResponderDashboardPageProps> = ({
           userLocation={
             responder?.latitude && responder?.longitude
               ? { lat: responder.latitude, lng: responder.longitude }
-              : { lat: VVIT_CAMPUS.lat, lng: VVIT_CAMPUS.lng }
+              : getInitialPresentGps()
           }
           height="320px"
         />

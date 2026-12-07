@@ -14,7 +14,6 @@ import {
 import type { EmergencyIncident, Hospital, Ambulance, Responder } from '../../types';
 import { useEmergencyStore } from '../../store/emergencyStore';
 import { useSimulationStore } from '../../store/simulationStore';
-import { VVIT_CAMPUS } from '../../config/vvitLocation';
 import { getInitialPresentGps, resolvePresentGps, saveLiveGps } from '../../utils/liveGps';
 import {
   AlertCircle,
@@ -33,8 +32,12 @@ import {
   HardDrive,
 } from 'lucide-react';
 
-// Primary Anchor Coordinates (VVIT Campus, Nambur, Guntur District)
-export const OSM_TEST_LOCATION = VVIT_CAMPUS;
+// Neutral initial camera used strictly until live GPS or an incident coordinate is received
+const DEFAULT_MAP_VIEW: { lat: number; lng: number; zoom: number } = {
+  lat: 20.5937,
+  lng: 78.9629,
+  zoom: 5,
+};
 
 // OpenStreetMap Standard Tile Layer Endpoint
 // Validates that any configured URL contains proper OpenStreetMap {z}, {x}, and {y} coordinate placeholders.
@@ -292,17 +295,17 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
   userLocationAccuracy = null,
   height = '500px',
   initialCenter,
-  initialZoom = OSM_TEST_LOCATION.zoom,
+  initialZoom = 14,
   onSelectIncident,
   showFilters = true,
 }) => {
-  const [showAccidentZones, setShowAccidentZones] = useState(true);
+  const [showSosMarkers, setShowSosMarkers] = useState(true);
   const [showHospitals, setShowHospitals] = useState(true);
   const [showAmbulances, setShowAmbulances] = useState(true);
   const [showResponders, setShowResponders] = useState(true);
-  const initialStoredGps = useMemo(() => getInitialPresentGps(OSM_TEST_LOCATION), []);
+  const initialStoredGps = useMemo(() => getInitialPresentGps(), []);
   const [liveUserLocation, setLiveUserLocation] = useState<{ lat: number; lng: number } | null>(
-    userLocation ?? { lat: initialStoredGps.lat, lng: initialStoredGps.lng }
+    userLocation ?? (initialStoredGps ? { lat: initialStoredGps.lat, lng: initialStoredGps.lng } : null)
   );
   const [isLocating, setIsLocating] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -354,11 +357,14 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     }
     if (initialCenter) return initialCenter;
     if (userLocation) return [userLocation.lat, userLocation.lng];
-    return [initialStoredGps.lat, initialStoredGps.lng];
+    if (initialStoredGps) return [initialStoredGps.lat, initialStoredGps.lng];
+    return [DEFAULT_MAP_VIEW.lat, DEFAULT_MAP_VIEW.lng];
   });
-  const [mapZoom, setMapZoom] = useState<number>(
-    visibleIncidents.length > 0 ? Math.max(initialZoom, 15) : initialZoom
-  );
+  const [mapZoom, setMapZoom] = useState<number>(() => {
+    if (visibleIncidents.length > 0) return Math.max(initialZoom, 15);
+    if (initialCenter || userLocation || initialStoredGps) return initialZoom;
+    return DEFAULT_MAP_VIEW.zoom;
+  });
 
   const refreshCachedCount = useCallback(async () => {
     try {
@@ -386,16 +392,17 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     if (userLocation) return;
     let active = true;
     resolvePresentGps({ timeoutMs: 4500 }).then((gps) => {
-      if (!active || !gps.isGpsLive) return;
+      if (!active || !gps || !gps.isGpsLive) return;
       setLiveUserLocation({ lat: gps.lat, lng: gps.lng });
       if (seenIncidentIdsRef.current.size === 0 && !initialCenter) {
         setMapCenter([gps.lat, gps.lng]);
+        setMapZoom(initialZoom);
       }
     });
     return () => {
       active = false;
     };
-  }, [userLocation, initialCenter]);
+  }, [userLocation, initialCenter, initialZoom]);
 
   const handleTileLayerReady = useCallback(
     (map: L.Map, layer: TileLayerOffline) => {
@@ -498,23 +505,23 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     }
   }, [userLocation, visibleIncidents.length]);
 
-  // Auto-focus map cleanly onto newly triggered Phone / Web / Lab SOS accident zones
+  // Auto-focus map cleanly onto newly triggered Phone / Web / Lab SOS markers
   useEffect(() => {
     const currentIds = new Set(visibleIncidents.map((i) => i.id));
     const newlyArrived = visibleIncidents.find((i) => !seenIncidentIdsRef.current.has(i.id));
     seenIncidentIdsRef.current = currentIds;
 
     if (newlyArrived) {
-      setShowAccidentZones(true);
+      setShowSosMarkers(true);
       setMapCenter([newlyArrived.latitude, newlyArrived.longitude]);
       setMapZoom(Math.max(initialZoom, 15));
     }
   }, [visibleIncidents, initialZoom]);
 
-  const handleFocusAccidentZone = useCallback(() => {
+  const handleFocusActiveSos = useCallback(() => {
     if (visibleIncidents.length === 0) return;
     const target = visibleIncidents[0];
-    setShowAccidentZones(true);
+    setShowSosMarkers(true);
     setMapCenter([target.latitude, target.longitude]);
     setMapZoom(Math.max(initialZoom, 15));
   }, [visibleIncidents, initialZoom]);
@@ -524,6 +531,11 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
     setIsLocating(true);
     const resolved = await resolvePresentGps({ timeoutMs: 6000 });
     setIsLocating(false);
+    if (!resolved) {
+      setCacheStatusMessage('Enable browser location access to lock your GPS coordinates.');
+      setTimeout(() => setCacheStatusMessage(null), 3500);
+      return;
+    }
     const coords = { lat: resolved.lat, lng: resolved.lng };
     if (resolved.isGpsLive) saveLiveGps(resolved);
     setLiveUserLocation(coords);
@@ -613,24 +625,24 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={() => setShowAccidentZones(!showAccidentZones)}
+                  onClick={() => setShowSosMarkers(!showSosMarkers)}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border transition-colors ${
-                    showAccidentZones
+                    showSosMarkers
                       ? 'border-[#DC2626] bg-[#DC2626] text-white'
                       : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                   }`}
                 >
                   <AlertTriangle className="h-3 w-3" />
-                  <span>Accident Zones ({visibleIncidents.length})</span>
+                  <span>SOS Alerts ({visibleIncidents.length})</span>
                 </button>
                 <button
                   type="button"
-                  onClick={handleFocusAccidentZone}
+                  onClick={handleFocusActiveSos}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-[#DC2626] dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/70 transition-colors"
-                  title="Pan map directly to the active accident zone"
+                  title="Pan map directly to the active SOS location"
                 >
                   <Target className="h-3 w-3" />
-                  <span>Center Zone</span>
+                  <span>Focus SOS</span>
                 </button>
               </>
             )}
@@ -686,11 +698,11 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
           <div className="absolute top-3 right-3 z-[800] flex flex-wrap items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-600/95 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md">
             <AlertTriangle className="h-3.5 w-3.5 animate-pulse shrink-0" />
             <span>
-              ACCIDENT ZONE ({visibleIncidents.length}) · {formatZoneSourceLabel(visibleIncidents[0].source)}
+              ACTIVE SOS ({visibleIncidents.length}) · {formatZoneSourceLabel(visibleIncidents[0].source)}
             </span>
             <button
               type="button"
-              onClick={handleFocusAccidentZone}
+              onClick={handleFocusActiveSos}
               className="ml-1 rounded bg-white/20 px-1.5 py-0.5 text-[10px] hover:bg-white/30 transition-colors"
             >
               Focus
@@ -701,7 +713,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                   type="button"
                   onClick={clearActiveSimIncident}
                   className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] hover:bg-black/40 transition-colors"
-                  title="Dismiss simulated lab accident zone"
+                  title="Dismiss simulated lab SOS marker"
                 >
                   Clear Sim
                 </button>
@@ -713,16 +725,16 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
         {(cacheStatusMessage || !isOnline) && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-[800] rounded-md border border-[var(--border-color)] bg-[var(--bg-surface)]/95 px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] shadow-sm">
             {cacheStatusMessage ||
-              `Offline Map Active (${cachedTileCount} cached tiles + vector grid around VVIT Nambur)`}
+              `Offline Map Active (${cachedTileCount} cached tiles + local vector grid)`}
           </div>
         )}
         <MapContainer
           center={
             mapCenter && !isNaN(mapCenter[0]) && !isNaN(mapCenter[1])
               ? mapCenter
-              : [OSM_TEST_LOCATION.lat, OSM_TEST_LOCATION.lng]
+              : [DEFAULT_MAP_VIEW.lat, DEFAULT_MAP_VIEW.lng]
           }
-          zoom={initialZoom}
+          zoom={mapZoom}
           scrollWheelZoom={true}
           style={{ height: '100%', width: '100%' }}
         >
@@ -764,7 +776,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                       Longitude: {liveUserLocation.lng.toFixed(6)}
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      {VVIT_CAMPUS.shortName} Regional Anchor
+                      Present Device GPS Coordinates
                     </p>
                   </div>
                 </Popup>
@@ -772,34 +784,10 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
             </>
           )}
 
-          {/* Distinct Red 500m Perimeter + 140m Impact Core + Labeled Beacon for Accident Zones */}
-          {showAccidentZones &&
+          {/* Clean Pulsing SOS Pin Markers at Exact GPS (No Hardcoded Red Zone Circles) */}
+          {showSosMarkers &&
             visibleIncidents.map((incident) => (
               <React.Fragment key={incident.id}>
-                {/* 500-meter Emergency Perimeter Response Radius */}
-                <Circle
-                  center={[incident.latitude, incident.longitude]}
-                  radius={500}
-                  pathOptions={{
-                    color: '#DC2626',
-                    fillColor: '#DC2626',
-                    fillOpacity: 0.18,
-                    weight: 2.5,
-                    dashArray: '8, 5',
-                  }}
-                />
-                {/* 140-meter High-Priority Impact Core */}
-                <Circle
-                  center={[incident.latitude, incident.longitude]}
-                  radius={140}
-                  pathOptions={{
-                    color: '#991B1B',
-                    fillColor: '#EF4444',
-                    fillOpacity: 0.34,
-                    weight: 2,
-                  }}
-                />
-
                 <Marker
                   position={[incident.latitude, incident.longitude]}
                   icon={emergencyIcon}
@@ -817,7 +805,7 @@ export const LiveEmergencyMap: React.FC<LiveEmergencyMapProps> = ({
                     offset={[0, -18]}
                     className="!rounded-full !border !border-white !bg-[#DC2626] !px-2 !py-0.5 !text-[10px] !font-extrabold !tracking-wide !text-white !shadow-md"
                   >
-                    ACCIDENT ZONE · {formatZoneSourceLabel(incident.source)}
+                    {formatZoneSourceLabel(incident.source)}
                   </Tooltip>
                   <Popup>
                     <div className="p-1.5 space-y-2 text-xs min-w-[190px]">

@@ -189,8 +189,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            loc.isGpsLive
-                                ? 'GPS Locked (${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)})'
+                            loc.hasFix
+                                ? 'GPS ${loc.isGpsLive ? 'Locked' : 'Cached'} (${loc.latitude!.toStringAsFixed(4)}, ${loc.longitude!.toStringAsFixed(4)})'
                                 : (loc.statusMessage ??
                                       'Acquiring live GPS fix...'),
                             maxLines: 2,
@@ -647,12 +647,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 await ExternalLauncherService.openOpenStreetMapDirections(
                                   targetLat: h.latitude,
                                   targetLng: h.longitude,
-                                  originLat: loc.isGpsLive
-                                      ? loc.latitude
-                                      : null,
-                                  originLng: loc.isGpsLive
-                                      ? loc.longitude
-                                      : null,
+                                  originLat: loc.hasFix ? loc.latitude : null,
+                                  originLng: loc.hasFix ? loc.longitude : null,
                                 );
                               },
                             ),

@@ -88,9 +88,13 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
       });
     }
 
-    final userPoint = LatLng(loc.latitude, loc.longitude);
-    final initialMapCenter =
-        accidentZones.isNotEmpty ? accidentZones.first.point : userPoint;
+    final userPoint = loc.hasFix ? LatLng(loc.latitude!, loc.longitude!) : null;
+    final initialMapCenter = accidentZones.isNotEmpty
+        ? accidentZones.first.point
+        : (userPoint ?? const LatLng(20.5937, 78.9629));
+    final initialZoom = accidentZones.isNotEmpty
+        ? 15.0
+        : (userPoint != null ? _currentZoom : 4.8);
 
     return Scaffold(
       appBar: AppBar(
@@ -98,19 +102,22 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
         actions: [
           if (accidentZones.isNotEmpty)
             IconButton(
-              tooltip: 'Focus Accident Zone',
+              tooltip: 'Focus Active SOS',
               icon: Icon(Icons.warning_amber_rounded, color: c.danger),
               onPressed: () => _focusZone(accidentZones.first),
             ),
           IconButton(
             tooltip: 'Center GPS',
             icon: const Icon(AppIcons.locationGps),
-            onPressed: () {
-              ref.read(locationNotifierProvider.notifier).refreshLocation();
-              _mapController.move(
-                LatLng(loc.latitude, loc.longitude),
-                _currentZoom,
-              );
+            onPressed: () async {
+              await ref.read(locationNotifierProvider.notifier).refreshLocation();
+              final updated = ref.read(locationNotifierProvider);
+              if (updated.hasFix) {
+                _mapController.move(
+                  LatLng(updated.latitude!, updated.longitude!),
+                  _currentZoom.clamp(13.0, 18.0),
+                );
+              }
             },
           ),
           IconButton(
@@ -133,7 +140,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
             mapController: _mapController,
             options: MapOptions(
               initialCenter: initialMapCenter,
-              initialZoom: accidentZones.isNotEmpty ? 15.0 : _currentZoom,
+              initialZoom: initialZoom,
               backgroundColor: c.surfaceSecondary,
               onPositionChanged: (pos, _) {
                 _currentZoom = pos.zoom;
@@ -149,31 +156,27 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                   userAgentPackageName:
                       'net.vvit.csp.emergency_assistance_app',
                 ),
-              // 500m Perimeter + 120m Impact Core for Active Accident Zones
-              if (_showAccidentZones && accidentZones.isNotEmpty)
-                CircleLayer(
-                  circles: buildAccidentZoneCircles(accidentZones, c.danger),
-                ),
               MarkerLayer(
                 markers: [
-                  // User Live Position Pin
-                  Marker(
-                    point: userPoint,
-                    width: 42,
-                    height: 42,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: c.blue,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2.5),
-                      ),
-                      child: const Icon(
-                        Icons.my_location_rounded,
-                        color: Colors.white,
-                        size: 20,
+                  // User Live Position Pin (shown only when real GPS fix is locked)
+                  if (userPoint != null)
+                    Marker(
+                      point: userPoint,
+                      width: 42,
+                      height: 42,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: c.blue,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2.5),
+                        ),
+                        child: const Icon(
+                          Icons.my_location_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
                       ),
                     ),
-                  ),
 
                   // Verified Hospitals
                   if (_showHospitals)
@@ -186,8 +189,8 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                           onTap: () => _showHospitalSheet(
                             context,
                             h,
-                            loc.isGpsLive ? loc.latitude : null,
-                            loc.isGpsLive ? loc.longitude : null,
+                            loc.hasFix ? loc.latitude : null,
+                            loc.hasFix ? loc.longitude : null,
                           ),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -224,9 +227,11 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                       ),
                     ),
 
-                  // Ambulances
+                  // Ambulances (only with valid coordinates)
                   if (_showAmbulances)
-                    ...ambState.ambulances.map(
+                    ...ambState.ambulances
+                        .where((amb) => !amb.latitude.isNaN && !amb.longitude.isNaN)
+                        .map(
                       (amb) => Marker(
                         point: LatLng(amb.latitude, amb.longitude),
                         width: 100,
@@ -267,9 +272,11 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                       ),
                     ),
 
-                  // Verified Responders
+                  // Verified Responders (only with valid coordinates)
                   if (_showResponders)
-                    ...respState.nearbyResponders.map(
+                    ...respState.nearbyResponders
+                        .where((resp) => !resp.latitude.isNaN && !resp.longitude.isNaN)
+                        .map(
                       (resp) => Marker(
                         point: LatLng(resp.latitude, resp.longitude),
                         width: 110,
@@ -310,7 +317,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                       ),
                     ),
 
-                  // Active Accident Zone Beacons (rendered topmost)
+                  // Active SOS Markers (rendered topmost without hardcoded circle zones)
                   if (_showAccidentZones && accidentZones.isNotEmpty)
                     ...buildAccidentZoneMarkers(
                       accidentZones,
@@ -318,8 +325,8 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                       onTap: (zone) => _showAccidentZoneSheet(
                         context,
                         zone,
-                        loc.isGpsLive ? loc.latitude : null,
-                        loc.isGpsLive ? loc.longitude : null,
+                        loc.hasFix ? loc.latitude : null,
+                        loc.hasFix ? loc.longitude : null,
                       ),
                     ),
                 ],
@@ -342,7 +349,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                       if (accidentZones.isNotEmpty) ...[
                         _filterPill(
                           context,
-                          label: 'Accident Zones (${accidentZones.length})',
+                          label: 'SOS Pins (${accidentZones.length})',
                           icon: AppIcons.emergencyBeacon,
                           color: c.danger,
                           selected: _showAccidentZones,
@@ -409,7 +416,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'ACCIDENT ZONE ACTIVE (${accidentZones.first.sourceLabel}) · Tap to center',
+                                'ACTIVE SOS (${accidentZones.first.sourceLabel}) · Tap to center',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -442,7 +449,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      'Offline Mode — Map tiles paused; live GPS & Accident Zone perimeter remain active.',
+                      'Offline Mode — Map tiles paused; live GPS & active SOS markers remain active.',
                       style: TextStyle(
                         color: c.navy,
                         fontSize: 11,
@@ -624,7 +631,7 @@ class _LiveMapScreenState extends ConsumerState<LiveMapScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              '500m perimeter centered at ${zone.point.latitude.toStringAsFixed(5)}, ${zone.point.longitude.toStringAsFixed(5)}',
+              'Live SOS coordinates: ${zone.point.latitude.toStringAsFixed(5)}, ${zone.point.longitude.toStringAsFixed(5)}',
               style: TextStyle(fontSize: 12, color: c.textSecondary),
             ),
             if (zone.assignedHospitalName != null) ...[

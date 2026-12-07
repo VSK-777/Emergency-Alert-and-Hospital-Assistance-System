@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/constants/api_endpoints.dart';
-import '../core/constants/vvit_constants.dart';
 import '../core/network/api_client.dart';
 import '../models/incident_model.dart';
 import '../models/responder_model.dart';
@@ -73,12 +72,6 @@ class ResponderNotifier extends StateNotifier<ResponderState> {
   Future<void> loadResponderDashboard() async {
     state = state.copyWith(isLoading: true, errorMessage: null);
     final loc = _getLocation();
-    final double lat = loc.isGpsLive
-        ? loc.latitude
-        : VvitConstants.campusLatitude;
-    final double lng = loc.isGpsLive
-        ? loc.longitude
-        : VvitConstants.campusLongitude;
 
     try {
       ResponderModel? me;
@@ -118,7 +111,9 @@ class ResponderNotifier extends StateNotifier<ResponderState> {
       List<ResponderModel> network = const [];
       final respNet = await _apiClient.dio.get(
         ApiEndpoints.responders,
-        queryParameters: {'latitude': lat, 'longitude': lng},
+        queryParameters: loc.hasFix
+            ? {'latitude': loc.latitude, 'longitude': loc.longitude}
+            : null,
       );
       if (respNet.data is List) {
         network = (respNet.data as List)
@@ -149,8 +144,8 @@ class ResponderNotifier extends StateNotifier<ResponderState> {
         ApiEndpoints.responderAvailability,
         queryParameters: {
           'isAvailable': available,
-          if (loc.isGpsLive) 'latitude': loc.latitude,
-          if (loc.isGpsLive) 'longitude': loc.longitude,
+          if (loc.hasFix) 'latitude': loc.latitude,
+          if (loc.hasFix) 'longitude': loc.longitude,
         },
       );
       if (resp.statusCode == 200 && resp.data is Map) {

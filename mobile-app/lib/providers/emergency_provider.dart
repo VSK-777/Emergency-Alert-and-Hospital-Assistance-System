@@ -8,7 +8,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../core/constants/api_endpoints.dart';
-import '../core/constants/vvit_constants.dart';
 import '../core/network/api_client.dart';
 import '../models/incident_model.dart';
 import '../models/notification_model.dart';
@@ -440,16 +439,20 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
 
     final pos = await _fetchLiveGpsPosition();
     final cachedLoc = _readLocation?.call();
-    final double lat =
-        pos?.latitude ??
-        (cachedLoc != null && cachedLoc.isGpsLive
-            ? cachedLoc.latitude
-            : VvitConstants.campusLatitude);
-    final double lng =
-        pos?.longitude ??
-        (cachedLoc != null && cachedLoc.isGpsLive
-            ? cachedLoc.longitude
-            : VvitConstants.campusLongitude);
+    final double? lat =
+        pos?.latitude ?? (cachedLoc?.hasFix == true ? cachedLoc!.latitude : null);
+    final double? lng =
+        pos?.longitude ?? (cachedLoc?.hasFix == true ? cachedLoc!.longitude : null);
+    if (lat == null || lng == null) {
+      state = state.copyWith(
+        isSubmitting: false,
+        isEmergencyActive: false,
+        isCountingDown: false,
+        lastError:
+            'Live device GPS is required before dispatching SOS (no hardcoded coordinates). Enable GPS and refresh location.',
+      );
+      return false;
+    }
     final double acc = pos?.accuracy ?? cachedLoc?.accuracyMeters ?? 35.0;
 
     IncidentModel createOfflineIncident() => IncidentModel(
@@ -460,7 +463,7 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
       latitude: lat,
       longitude: lng,
       accuracyMeters: acc,
-      detectionReason: '$effectiveReason (Offline Local Zone)',
+      detectionReason: '$effectiveReason (Offline Saved GPS)',
       detectionScore: effectiveSource.contains('AUTO') ||
               effectiveSource.contains('ESP32')
           ? 0.96
@@ -580,7 +583,7 @@ class EmergencyNotifier extends StateNotifier<EmergencyState> {
       _notifNotifier.addNotification(
         NotificationModel(
           id: 'offline-${offlineInc.id}',
-          title: 'Offline SOS Accident Zone Active',
+          title: 'Offline SOS Location Saved',
           message:
               'Saved at GPS ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}. Will sync automatically when online.',
           type: 'EMERGENCY_ALERT',

@@ -22,7 +22,6 @@ import { StatCard } from '../components/common/StatCard';
 import { StatusBadge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LiveEmergencyMap } from '../components/map/LiveEmergencyMap';
-import { VVIT_CAMPUS } from '../config/vvitLocation';
 import {
   EmergencyAlertBanner,
   EmptyState,
@@ -278,7 +277,7 @@ export const HospitalDashboardPage: React.FC = () => {
           incidents={emergencies}
           hospitals={hospital ? [hospital] : []}
           initialCenter={
-            hospital ? [hospital.latitude, hospital.longitude] : [VVIT_CAMPUS.lat, VVIT_CAMPUS.lng]
+            hospital ? [hospital.latitude, hospital.longitude] : undefined
           }
           height="360px"
           onSelectIncident={(inc) => setSelectedIncident(inc)}

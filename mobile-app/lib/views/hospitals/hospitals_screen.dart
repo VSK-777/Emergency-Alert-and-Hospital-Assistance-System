@@ -71,7 +71,7 @@ class _HospitalsScreenState extends ConsumerState<HospitalsScreen> {
                     ),
                     const Spacer(),
                     Text(
-                      loc.isGpsLive ? 'Sorted by GPS' : 'Default Anchor',
+                      loc.isGpsLive ? 'Sorted by GPS' : 'Awaiting GPS',
                       style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                     ),
                   ],
@@ -166,10 +166,10 @@ class _HospitalsScreenState extends ConsumerState<HospitalsScreen> {
                                         await ExternalLauncherService.openOpenStreetMapDirections(
                                           targetLat: h.latitude,
                                           targetLng: h.longitude,
-                                          originLat: loc.isGpsLive
+                                          originLat: loc.hasFix
                                               ? loc.latitude
                                               : null,
-                                          originLng: loc.isGpsLive
+                                          originLng: loc.hasFix
                                               ? loc.longitude
                                               : null,
                                         );

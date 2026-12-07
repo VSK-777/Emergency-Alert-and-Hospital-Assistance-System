@@ -1,5 +1,3 @@
-import '../core/constants/vvit_constants.dart';
-
 class ResponderModel {
   final int id;
   final String fullName;
@@ -49,12 +47,8 @@ class ResponderModel {
                         .map((e) => e.trim())
                         .toList()
                   : const <String>[])),
-      latitude:
-          (json['latitude'] as num?)?.toDouble() ??
-          VvitConstants.campusLatitude,
-      longitude:
-          (json['longitude'] as num?)?.toDouble() ??
-          VvitConstants.campusLongitude,
+      latitude: (json['latitude'] as num?)?.toDouble() ?? double.nan,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? double.nan,
       distanceKm: (json['distanceKm'] as num?)?.toDouble(),
       activeIncidentId: json['activeIncidentId']?.toString(),
     );
@@ -70,8 +64,8 @@ class ResponderModel {
       'verificationStatus': verificationStatus,
       'isAvailable': isAvailable,
       'skills': skills,
-      'latitude': latitude,
-      'longitude': longitude,
+      'latitude': latitude.isNaN ? null : latitude,
+      'longitude': longitude.isNaN ? null : longitude,
       'distanceKm': distanceKm,
       'activeIncidentId': activeIncidentId,
     };

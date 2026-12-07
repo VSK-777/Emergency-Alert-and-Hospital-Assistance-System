@@ -1,5 +1,4 @@
 import type { Hospital } from '../types';
-import { VVIT_NEARBY_HOSPITALS } from '../config/vvitLocation.ts';
 
 /**
  * Exact firmware & protocol constants derived from:
@@ -279,10 +278,9 @@ export function calculateHaversineKm(
 
 export function rankHospitalsForSite(
   site: SurveyVillageSite,
-  hospitals: Hospital[] = VVIT_NEARBY_HOSPITALS
+  hospitals: Hospital[] = []
 ): RankedHospitalMatch[] {
-  const sourceList = hospitals.length > 0 ? hospitals : VVIT_NEARBY_HOSPITALS;
-  return sourceList
+  return hospitals
     .map((hospital) => {
       const distanceKm = calculateHaversineKm(
         site.lat,
