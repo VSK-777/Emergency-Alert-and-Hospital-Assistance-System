@@ -25,7 +25,7 @@ class BackendSyncManager(private val context: Context) {
         private const val KEY_DEVICE_TOKEN = "device_token"
 
         const val DEFAULT_BACKEND_URL = "https://emergency-alert-and-hospital-assistance.onrender.com"
-        const val DEFAULT_CITIZEN_EMAIL = "patient.vsk@vvit.net"
+        const val DEFAULT_CITIZEN_EMAIL = ""
         const val DEFAULT_DEVICE_ID = "CSP-Triage-V1"
         const val DEFAULT_DEVICE_TOKEN = "dvt_esp32_triage_v1_secure_key"
     }

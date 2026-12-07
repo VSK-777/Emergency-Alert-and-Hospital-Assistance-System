@@ -51,6 +51,7 @@ The Web Platform serves as the central command, triage, and multi-portal operati
   - Warning Status Amber: `#D97706`
   - Telemetry & Sensor Accent Purple: `#7C3AED`
 - **Role Isolation:** Strict role-based navigation, Login Type gating (`canAccessPortal`), frontend route guards (`RoleProtectedRoute`), Spring Security `@PreAuthorize` checks, and optional standalone portal builds (`VITE_PORTAL=citizen|hospital|admin`). Patients and Citizens always share the unified `CITIZEN` portal, with First Responder workflows integrated via Field Responder Mode.
+- **Seeded Non-Registrable Access:** Citizen / Patient (`CITIZEN`) and Responder (`RESPONDER`) accounts are not pre-seeded and self-register via **Register Emergency Profile**. Pre-seeded portal accounts for Hospital Staff and System Admin are `hospitalstaff@email.com` (`HOSPITAL_STAFF`) and `admin@email.com` (`ADMIN`) with password `Password@123`.
 
 ---
 

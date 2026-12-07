@@ -25,7 +25,7 @@ React Web App (Vite SaaS) ──────────────────
 
 - **Database:** Cloud PostgreSQL (Supabase IPv4 Session Pooler on port 5432 with `sslmode=require` / Neon PostgreSQL)
 - **Connection Mode:** Session Connection Pooler via JDBC (Port `5432` with SSL enabled)
-- **Schema Management:** Flyway 10.x versioned migrations (`classpath:db/migration`, V1 through V8)
+- **Schema Management:** Flyway 10.x versioned migrations (`classpath:db/migration`, V1 through V11)
 - **Hibernate DDL Policy:** `spring.jpa.hibernate.ddl-auto=validate` (Strict validation against Flyway migrations)
 - **Security Boundary:** The Spring Boot backend is the sole authority communicating with PostgreSQL. Neither the browser nor mobile apps hold database credentials.
 
@@ -37,8 +37,8 @@ React Web App (Vite SaaS) ──────────────────
 
 | Profile | Purpose | Database | Schema Management | Data Seeding |
 | :--- | :--- | :--- | :--- | :--- |
-| **`postgres`** / **`prod`** | **Production & Staging** | Cloud PostgreSQL (Supabase / Neon) | Flyway (`ddl-auto=validate`) | Clean schema with verified partner hospitals (V8) |
-| **`dev`** | **Local Development** | In-Memory H2 | Auto-create with seeds | `DataInitializer.java` (Demonstration records for testing) |
+| **`postgres`** / **`prod`** | **Production & Staging** | Cloud PostgreSQL (Supabase / Neon) | Flyway (`ddl-auto=validate`) | Verified partner hospitals (`V8`–`V9`), telemetry schema (`V10`), and simple Admin/Staff accounts (`V11`: `admin@email.com`, `hospitalstaff@email.com`) with zero seeded patients |
+| **`dev`** | **Local Development** | In-Memory H2 | Auto-create with seeds | `DataInitializer.java` (Seeds `admin@email.com`, `hospitalstaff@email.com`, 4 hospitals & 4 ambulances; zero seeded patients) |
 | **`test`** | **Automated CI/CD** | H2 (PostgreSQL mode) | Flyway (`ddl-auto=validate`) | Isolated transactional test cases |
 
 ---
@@ -75,8 +75,11 @@ Database schema evolution is maintained in `src/main/resources/db/migration/`:
 - `V6__synchronize_passwords.sql` — Synchronizes default BCrypt hashes for pre-seeded demonstration accounts.
 - `V7__create_file_storage_and_pairing_tables.sql` — Creates `medical_documents` and `device_pairing_challenges` tables for medical attachments and secure hardware pairing.
 - `V8__seed_regional_partner_hospitals.sql` — Seeds authentic verified regional trauma centers and multi-speciality partner hospitals with precise OpenStreetMap coordinates.
+- `V9__update_accurate_hospital_coordinates.sql` — Refines hospital coordinates across the VVIT / Mangalagiri / Guntur / Vijayawada corridor.
+- `V10__enhance_hardware_telemetry_and_sensors.sql` — Extends `hardware_telemetry_logs` and `user_devices` with MPU6050/MAX30102 availability flags, buzzer state, and BLE bridge status.
+- `V11__simple_staff_admin_accounts.sql` — Removes previously seeded patient/legacy test rows and ensures simple non-self-registrable accounts exist (`admin@email.com` for `ADMIN` and `hospitalstaff@email.com` for `HOSPITAL_STAFF` linked to AIIMS Mangalagiri, password `Password@123`).
 
-To apply new schema changes, always add sequential version files (e.g. `V9__description.sql`). Never edit already-applied migrations.
+To apply new schema changes, always add sequential version files (e.g. `V12__description.sql`). Never edit already-applied migrations.
 
 ---
 

@@ -160,7 +160,7 @@ void main() {
     ) async {
       final hospitalUser = UserModel(
         id: 10,
-        email: 'er@hospital.org',
+        email: 'hospitalstaff@email.com',
         fullName: 'Dr. Anitha',
         phoneNumber: '+919999988888',
         role: 'HOSPITAL_STAFF',

@@ -115,10 +115,15 @@ A live preview deployment has already been triggered:
 
 ---
 
-## 5. Deployed Demo Credentials
+## 5. Seeded Access Accounts & Self-Registration
 
-| Role | Email | Password | Access Capabilities |
+Patient / Citizen and Volunteer Responder accounts are **not pre-seeded** — register them directly via **Register Emergency Profile** in the Citizen / Patient web portal or the mobile app.
+
+Only non-self-registrable privileged portal accounts are seeded (`V11` in PostgreSQL and `DataInitializer` in `dev`):
+
+| Role | Email | Password | Registration & Access Scope |
 |---|---|---|---|
-| **System Admin** | `admin@emergency.com` | `admin123` | Complete emergency triage, full system logs, device & hospital management |
-| **Hospital Staff** | `hospital@emergency.com` | `hospital123` | Bed tracking, hospital load status, ambulance dispatch |
-| **Field Responder** | `responder@emergency.com` | `responder123` | Active rescue dispatch, incident verification, status updates |
+| **System Admin** | `admin@email.com` | `Password@123` | Admin Command Portal (`/admin`, `/admin/governance`, `/audit-logs`, user/partner management) |
+| **Hospital Staff** | `hospitalstaff@email.com` | `Password@123` | Hospital Staff Portal (`/hospital`, inbound ER triage, trauma bay prep, bed/ICU capacity — assigned to AIIMS Mangalagiri) |
+| **Citizen / Patient** | *(Self-Register)* | *(User chosen)* | Citizen / Patient Portal (`/citizen`, present-GPS & offline SOS, Digital Medical ID, ESP32/wearable pairing) |
+| **Field Responder** | *(Self-Register)* | *(User chosen)* | Integrated **Field Responder Mode** inside Citizen / Patient Portal (`/responder`, nearby claim & dispatch) |

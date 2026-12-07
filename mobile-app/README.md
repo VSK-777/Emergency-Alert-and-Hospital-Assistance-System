@@ -29,6 +29,7 @@ ESP32 Firmware (IMU & BLE GATT) ──Bluetooth LE──> Mobile App (Flutter) �
 ```
 
 - **Framework:** Flutter 3.x (Dart 3.x)
+- **Authentication & Pre-Seeded Access:** Citizen / Patient and Volunteer Responder accounts are **not pre-seeded**; create an account via **Register Profile**. Non-self-registrable staff accounts (`hospitalstaff@email.com` for Hospital Staff and `admin@email.com` for Admin, password `Password@123`) can also sign in directly.
 - **State Management:** Riverpod 2.6
 - **Routing:** `go_router` 14.8
 - **Networking:** Dio 5.11 with automatic JWT interceptors and connectivity detection
@@ -113,11 +114,11 @@ flutter analyze --no-fatal-infos
 flutter test --no-pub
 ```
 
-### Step 2: Launch on Target Device
+### Step 2: Build Single Release APK & Launch on Target Device
 ```bash
 # Run on connected Android device or emulator:
 flutter run
 
-# Run on Windows Desktop:
-flutter run -d windows
+# Build a single universal release APK (output at build/app/outputs/apk/release/app-release.apk):
+flutter build apk --release --no-pub
 ```

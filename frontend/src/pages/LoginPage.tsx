@@ -327,10 +327,10 @@ export const LoginPage: React.FC = () => {
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={
                     effectivePortal === 'hospital'
-                      ? 'doctor@hospital.org'
+                      ? 'hospitalstaff@email.com'
                       : effectivePortal === 'admin'
-                        ? 'admin@vvit.net'
-                        : 'citizen@vvit.net'
+                        ? 'admin@email.com'
+                        : 'you@email.com'
                   }
                   leftIcon={<Mail className="h-4 w-4" />}
                   required
@@ -393,9 +393,41 @@ export const LoginPage: React.FC = () => {
                 </SecondaryButton>
               </div>
             ) : (
-              <div className="pt-4 border-t border-[var(--border-color)] text-[11px] text-[var(--text-secondary)]">
-                {portalSpec.shortLabel} accounts are provisioned exclusively by System
-                Administrators and cannot be self-registered.
+              <div className="pt-4 border-t border-[var(--border-color)] space-y-2.5 text-[11px] text-[var(--text-secondary)]">
+                <p>
+                  {portalSpec.shortLabel} accounts are provisioned by System Administrators and
+                  cannot be self-registered.
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)]/60 px-3 py-2">
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-[var(--text-primary)]">
+                      Sample {portalSpec.shortLabel}:{' '}
+                      <code className="font-mono">
+                        {effectivePortal === 'hospital'
+                          ? 'hospitalstaff@email.com'
+                          : 'admin@email.com'}
+                      </code>
+                    </p>
+                    <p>
+                      Password: <code className="font-mono font-semibold">Password@123</code>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail(
+                        effectivePortal === 'hospital'
+                          ? 'hospitalstaff@email.com'
+                          : 'admin@email.com'
+                      );
+                      setPassword('Password@123');
+                      setLoginError(null);
+                    }}
+                    className="rounded-md border border-[#2563EB]/40 bg-[#2563EB]/10 px-2.5 py-1 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/15 cursor-pointer"
+                  >
+                    Use Sample
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -462,7 +494,7 @@ export const LoginPage: React.FC = () => {
                 type="email"
                 value={regEmail}
                 onChange={(e) => setRegEmail(e.target.value)}
-                placeholder="you@example.com"
+                placeholder="you@email.com"
                 leftIcon={<Mail className="h-3.5 w-3.5" />}
                 required
               />

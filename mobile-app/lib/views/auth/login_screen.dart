@@ -227,7 +227,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   textInputAction: TextInputAction.next,
                                   autocorrect: false,
                                   decoration: const InputDecoration(
-                                    hintText: 'Enter your registered email',
+                                    hintText: 'you@email.com',
                                     prefixIcon: Icon(
                                       Icons.mail_outline_rounded,
                                       size: 19,
@@ -337,6 +337,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                       ),
                                     ),
                                   ],
+                                ),
+                                const SizedBox(height: 14),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.surfaceSecondary.withValues(alpha: 0.7),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: c.border),
+                                  ),
+                                  child: Text(
+                                    'Hospital Staff & Admin (no self-register): hospitalstaff@email.com · admin@email.com (Password@123)',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      height: 1.35,
+                                      color: c.textSecondary,
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),

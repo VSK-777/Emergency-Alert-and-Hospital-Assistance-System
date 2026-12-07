@@ -210,7 +210,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                             textInputAction: TextInputAction.next,
                             decoration: const InputDecoration(
                               labelText: 'Email Address',
-                              hintText: 'name@example.com',
+                              hintText: 'you@email.com',
                               prefixIcon: Icon(Icons.mail_outline, size: 19),
                             ),
                             validator: (v) =>

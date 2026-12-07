@@ -44,7 +44,7 @@ class DeviceAuthServiceTest {
     void setUp() {
         testUser = new User();
         testUser.setId(101L);
-        testUser.setEmail("citizen.test@vvit.net");
+        testUser.setEmail("citizen.test@email.com");
         testUser.setFullName("Test Citizen");
         testUser.setRole(UserRole.CITIZEN);
     }

@@ -22,7 +22,7 @@ The Emergency Alert and Hospital Assistance System is architected with strict bo
 [ Cloud PostgreSQL Database ]    [ Supabase Storage & Services ]
   - Supabase Session Pooler        - Bucket: emergency-attachments
   - OR Neon Pooled Endpoint        - Service Role Secret (Backend Only)
-  - Flyway Migrations (V1, V2, V3)
+  - Flyway Migrations (V1–V11)
 ```
 
 ### Critical Security Rules:
