@@ -13,6 +13,7 @@ import {
   Heart,
   MapPin,
   Play,
+  Plus,
   Radio,
   ReceiptIndianRupee,
   RotateCcw,
@@ -57,10 +58,13 @@ import {
   buildEmergencyPacket19B,
   buildTelemetryPacket20B,
   getBuzzerCadenceMs,
+  getPlainEnglishStatus,
   getVitalsForPreset,
   rankHospitalsForSite,
   runDeterministicBenchSuite,
 } from '../simulation/cspSimulationEngine';
+
+type SimWorkspaceTab = 'care' | 'hardware' | 'packets';
 
 const FSM_PIPELINE_STEPS: Array<{
   state: AccidentFsmState;
@@ -68,42 +72,12 @@ const FSM_PIPELINE_STEPS: Array<{
   title: string;
   rule: string;
 }> = [
-  {
-    state: 'NORMAL_MONITORING',
-    code: 0,
-    title: 'Normal Monitoring',
-    rule: '20 Hz I2C · |A| < 3.20g',
-  },
-  {
-    state: 'IMPACT_CANDIDATE',
-    code: 1,
-    title: 'Impact Candidate',
-    rule: '400 ms Peak Track',
-  },
-  {
-    state: 'IMMOBILITY_CHECK',
-    code: 2,
-    title: 'Immobility Check',
-    rule: '3.0 s Stillness (Δ ≤ 0.875g)',
-  },
-  {
-    state: 'COUNTDOWN',
-    code: 3,
-    title: 'Acoustic Countdown',
-    rule: '15 s GPIO 25 Buzzer',
-  },
-  {
-    state: 'EMERGENCY_ALERT',
-    code: 5,
-    title: 'Emergency Dispatch',
-    rule: '19B 0xEE BLE + HTTPS',
-  },
-  {
-    state: 'CANCELLED',
-    code: 6,
-    title: 'Safe Abort',
-    rule: 'GPIO 33 / BLE CANCEL',
-  },
+  { state: 'NORMAL_MONITORING', code: 0, title: 'Normal', rule: '|A| < 3.20g (20 Hz)' },
+  { state: 'IMPACT_CANDIDATE', code: 1, title: 'Impact', rule: '400 ms Peak Track' },
+  { state: 'IMMOBILITY_CHECK', code: 2, title: 'Stillness', rule: '3.0s Δ ≤ 0.875g' },
+  { state: 'COUNTDOWN', code: 3, title: 'Countdown', rule: '15s Buzzer Window' },
+  { state: 'EMERGENCY_ALERT', code: 5, title: 'Alert Sent', rule: '19B 0xEE Dispatch' },
+  { state: 'CANCELLED', code: 6, title: 'Cancelled', rule: 'GPIO 33 / BLE Abort' },
 ];
 
 const TRAUMA_STAGES: Array<{ id: TraumaPrepStage; label: string }> = [
@@ -154,13 +128,13 @@ interface SimRuntime {
   accelMag: number;
   peakAccelG: number;
   injectedSpikeG: number | null;
+  pendingMotionAbort: boolean;
   injectedMotionWaves: number;
   maxImmobilityDelta: number;
   countdownRemainingSec: number;
   buzzerOn: boolean;
   buzzerToggleAccMs: number;
   bleEmitAccMs: number;
-  wifiEmitAccMs: number;
   heartRate: number;
   spo2: number;
   signalQuality: number;
@@ -168,9 +142,15 @@ interface SimRuntime {
   autoAbortAfterMs: number | null;
 }
 
-function playBuzzerBeep(audioCtxRef: React.MutableRefObject<AudioContext | null>, freq = 2400, durationMs = 95) {
+function playBuzzerBeep(
+  audioCtxRef: React.MutableRefObject<AudioContext | null>,
+  freq = 2400,
+  durationMs = 95
+) {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     if (!audioCtxRef.current) {
       audioCtxRef.current = new AudioCtx();
@@ -190,11 +170,12 @@ function playBuzzerBeep(audioCtxRef: React.MutableRefObject<AudioContext | null>
     osc.start();
     osc.stop(ctx.currentTime + durationMs / 1000);
   } catch {
-    // Ignore audio errors on headless/restricted environments
+    // Ignore audio errors on headless or restricted environments
   }
 }
 
 export const SimulationPage: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<SimWorkspaceTab>('care');
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 3>(1);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [selectedSiteId, setSelectedSiteId] = useState<string>('ATMAKUR');
@@ -204,7 +185,6 @@ export const SimulationPage: React.FC = () => {
   const [customImpactG, setCustomImpactG] = useState<number>(3.85);
   const [hospitals, setHospitals] = useState<Hospital[]>(VVIT_NEARBY_HOSPITALS);
 
-  // Live snapshot state synced from deterministic 20 Hz simulation loop
   const [fsmState, setFsmState] = useState<AccidentFsmState>('NORMAL_MONITORING');
   const [stateProgressPct, setStateProgressPct] = useState<number>(0);
   const [accelMag, setAccelMag] = useState<number>(1.0);
@@ -228,7 +208,6 @@ export const SimulationPage: React.FC = () => {
   const [abortedCount, setAbortedCount] = useState<number>(0);
   const [benchReport, setBenchReport] = useState<BenchSuiteReport | null>(null);
 
-  // Tier 4 Hospital & Expense Simulation
   const [traumaStage, setTraumaStage] = useState<TraumaPrepStage>('IDLE');
   const [simExpenses, setSimExpenses] = useState<SimulatedExpenseEntry[]>([]);
 
@@ -286,13 +265,13 @@ export const SimulationPage: React.FC = () => {
     accelMag: 1.0,
     peakAccelG: 0,
     injectedSpikeG: null,
+    pendingMotionAbort: false,
     injectedMotionWaves: 0,
     maxImmobilityDelta: 0,
     countdownRemainingSec: 0,
     buzzerOn: false,
     buzzerToggleAccMs: 0,
     bleEmitAccMs: 0,
-    wifiEmitAccMs: 0,
     heartRate: 74,
     spo2: 98,
     signalQuality: 96,
@@ -300,39 +279,32 @@ export const SimulationPage: React.FC = () => {
     autoAbortAfterMs: null,
   });
 
-  const appendSerialLog = useCallback(
-    (tag: SerialLogEntry['tag'], line: string) => {
-      const id = simRef.current.serialId++;
-      const ts = new Date().toLocaleTimeString([], {
-        hour12: false,
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-      setSerialLogs((prev) => [...prev.slice(-49), { id, timestamp: ts, tag, line }]);
-    },
-    []
-  );
+  const appendSerialLog = useCallback((tag: SerialLogEntry['tag'], line: string) => {
+    const id = simRef.current.serialId++;
+    const ts = new Date().toLocaleTimeString([], {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setSerialLogs((prev) => [...prev.slice(-49), { id, timestamp: ts, tag, line }]);
+  }, []);
 
   const flushOfflineBufferIfOnline = useCallback(() => {
     if (configRef.current.linkMode === 'DEAD_ZONE_OFFLINE') return;
     setRingBuffer((prev) => {
-      const hasPending = prev.some((e) => !e.synced);
-      if (!hasPending) return prev;
-      const pendingCount = prev.filter((e) => !e.synced).length;
+      const pending = prev.filter((e) => !e.synced);
+      if (pending.length === 0) return prev;
       appendSerialLog(
         'OFFLINE',
-        `[OFFLINE] Connection restored. Flushing ${pendingCount} buffered emergency event(s) to cloud.`
+        `[OFFLINE] Signal restored -> Flushed ${pending.length} queued 0xEE event(s) to cloud.`
       );
-      return prev.map((e) =>
-        e.synced
-          ? e
-          : {
-              ...e,
-              synced: true,
-              syncLatencyMs: 640,
-            }
+      setTraumaStage((cur) => (cur === 'IDLE' ? 'PRE_ALERTED' : cur));
+      const nowStr = new Date().toLocaleTimeString();
+      setSimExpenses((cur) =>
+        cur.length > 0 ? cur : DEFAULT_SIM_EXPENSES.map((e) => ({ ...e, timestamp: nowStr }))
       );
+      return prev.map((e) => (e.synced ? e : { ...e, synced: true, syncLatencyMs: 640 }));
     });
   }, [appendSerialLog]);
 
@@ -367,12 +339,12 @@ export const SimulationPage: React.FC = () => {
       if (eventState === 'COUNTDOWN') {
         appendSerialLog(
           'BLE',
-          `[BLE] Dispatched Emergency Event #${eventId} (State=3 COUNTDOWN, Peak=${peakG.toFixed(2)}g) on 0000FFF2`
+          `[BLE] Event #${eventId} (State=3 COUNTDOWN, Peak=${peakG.toFixed(2)}g) sent on 0000FFF2`
         );
       } else if (eventState === 'CANCELLED') {
         appendSerialLog(
           'BUTTON',
-          `[ABORT] Event #${eventId} CANCELLED (State=6) -> GPIO 25 NPN Base OFF, 0xEE Cancel packet sent.`
+          `[ABORT] Event #${eventId} CANCELLED -> GPIO 25 NPN Base OFF, 0xEE Cancel packet sent.`
         );
       } else if (eventState === 'EMERGENCY_ALERT') {
         setDispatchedCount((c) => c + 1);
@@ -392,31 +364,27 @@ export const SimulationPage: React.FC = () => {
           syncLatencyMs: isOffline ? undefined : 680,
         };
 
-        setRingBuffer((prev) => {
-          const next = [buffered, ...prev].slice(0, CSP_SIM_CONSTANTS.OFFLINE_BUFFER_CAPACITY);
-          return next;
-        });
+        setRingBuffer((prev) =>
+          [buffered, ...prev].slice(0, CSP_SIM_CONSTANTS.OFFLINE_BUFFER_CAPACITY)
+        );
 
         if (isOffline) {
           appendSerialLog(
             'OFFLINE',
-            `[OFFLINE] Dead zone active — Buffered 19B EmergencyPacket #${eventId} (0xEE) in 10-slot FIFO ring buffer.`
+            `[OFFLINE] Rural dead zone: Buffered 19B EmergencyPacket #${eventId} (0xEE) in 10-slot FIFO ring buffer.`
           );
         } else {
           appendSerialLog(
             'DISPATCH',
             `[DISPATCH] 19-byte EmergencyPacket (0xEE) #${eventId} sent via ${
-              configRef.current.linkMode === 'WIFI_DIRECT' ? 'Wi-Fi HTTPS' : 'BLE 0000FFF2 & Cloud Relay'
+              configRef.current.linkMode === 'WIFI_DIRECT'
+                ? 'Wi-Fi HTTPS'
+                : 'BLE 0000FFF2 & Cloud Relay'
             } (< 1.2s sync)`
           );
           setTraumaStage('PRE_ALERTED');
           const nowStr = new Date().toLocaleTimeString();
-          setSimExpenses(
-            DEFAULT_SIM_EXPENSES.map((e) => ({
-              ...e,
-              timestamp: nowStr,
-            }))
-          );
+          setSimExpenses(DEFAULT_SIM_EXPENSES.map((e) => ({ ...e, timestamp: nowStr })));
         }
       }
     },
@@ -440,14 +408,14 @@ export const SimulationPage: React.FC = () => {
         s.maxImmobilityDelta = 0;
         appendSerialLog(
           'DETECTION',
-          `[ALERT] Peak |A|=${s.peakAccelG.toFixed(2)}g captured -> Entering IMMOBILITY_CHECK (3.0s stillness filter)`
+          `[DETECTION] Peak |A|=${s.peakAccelG.toFixed(2)}g captured -> Checking 3.0s stillness`
         );
       } else if (nextState === 'COUNTDOWN') {
         s.countdownRemainingSec = 15;
         s.buzzerOn = true;
         appendSerialLog(
           'COUNTDOWN',
-          `[COUNTDOWN] Immobility verified (3.0s) -> GPIO 25 NPN Buzzer Pulsing (15s abort window)`
+          '[COUNTDOWN] Immobility verified (3.0s) -> GPIO 25 NPN Buzzer Pulsing (15s abort window)'
         );
         emitEmergencyPacket('COUNTDOWN', s.peakAccelG, 3.0);
       } else if (nextState === 'EMERGENCY_ALERT') {
@@ -458,6 +426,7 @@ export const SimulationPage: React.FC = () => {
         s.buzzerOn = false;
         s.countdownRemainingSec = 0;
         s.autoAbortAfterMs = null;
+        s.pendingMotionAbort = false;
         setAbortedCount((c) => c + 1);
         emitEmergencyPacket('CANCELLED', 0, 0);
       } else if (nextState === 'NORMAL_MONITORING') {
@@ -465,6 +434,7 @@ export const SimulationPage: React.FC = () => {
         s.countdownRemainingSec = 0;
         s.peakAccelG = 0;
         s.autoAbortAfterMs = null;
+        s.pendingMotionAbort = false;
       }
       setFsmState(nextState);
       setBuzzerOn(s.buzzerOn);
@@ -474,15 +444,13 @@ export const SimulationPage: React.FC = () => {
     [appendSerialLog, emitEmergencyPacket]
   );
 
-  // Initialize Serial Monitor boot banner once
   useEffect(() => {
     appendSerialLog(
       'INIT',
-      'ESP32 Triage System Active... I2C OK: MPU6050 (0x68), MAX30102 (0x57) | BLE Service 0000FFF0'
+      'ESP32 Triage System Active... I2C OK: MPU6050 (0x68), MAX30102 (0x57) | BLE 0000FFF0'
     );
   }, [appendSerialLog]);
 
-  // Deterministic 20 Hz (50 ms) hardware simulation loop matching ESP32_Triage_Firmware.ino
   useEffect(() => {
     const timer = window.setInterval(() => {
       const cfg = configRef.current;
@@ -493,7 +461,11 @@ export const SimulationPage: React.FC = () => {
       s.sampleTick += 1;
       s.stateElapsedMs += dt;
 
-      // 1. Sample synthetic MPU6050 (20 Hz)
+      if (s.pendingMotionAbort && s.fsmState === 'IMMOBILITY_CHECK' && s.stateElapsedMs >= 450) {
+        s.pendingMotionAbort = false;
+        s.injectedMotionWaves = 10;
+      }
+
       if (s.injectedSpikeG !== null) {
         const peak = s.injectedSpikeG;
         s.injectedSpikeG = null;
@@ -518,13 +490,11 @@ export const SimulationPage: React.FC = () => {
         );
       }
 
-      // 2. Sample MAX30102 Optical PPG
       const vitals = getVitalsForPreset(cfg.vitalsPreset, cfg.fingerDetected, s.sampleTick);
       s.heartRate = vitals.hr;
       s.spo2 = vitals.spo2;
       s.signalQuality = vitals.qual;
 
-      // 3. Evaluate Accident Detection FSM
       if (s.fsmState === 'NORMAL_MONITORING') {
         if (s.accelMag >= CSP_SIM_CONSTANTS.IMPACT_THRESHOLD_G) {
           s.peakAccelG = s.accelMag;
@@ -542,7 +512,9 @@ export const SimulationPage: React.FC = () => {
           if (s.maxImmobilityDelta > CSP_SIM_CONSTANTS.IMMOBILITY_ABORT_DELTA_G) {
             appendSerialLog(
               'DETECTION',
-              `[DETECTION] Motion detected post-impact (Δ=${s.maxImmobilityDelta.toFixed(2)}g > 0.875g). False alarm auto-aborted.`
+              `[DETECTION] Post-impact motion detected (Δ=${s.maxImmobilityDelta.toFixed(
+                2
+              )}g > 0.875g). False alarm auto-aborted.`
             );
             setAbortedCount((c) => c + 1);
             transitionFsm('NORMAL_MONITORING');
@@ -558,6 +530,10 @@ export const SimulationPage: React.FC = () => {
         s.countdownRemainingSec = remaining;
 
         if (s.autoAbortAfterMs !== null && s.stateElapsedMs >= s.autoAbortAfterMs) {
+          appendSerialLog(
+            'BUTTON',
+            '[BUTTON] Simulated conscious rider pressed GPIO 33 cancel switch!'
+          );
           transitionFsm('CANCELLED');
         } else {
           const cadenceMs = getBuzzerCadenceMs('COUNTDOWN', remaining) ?? 800;
@@ -584,12 +560,11 @@ export const SimulationPage: React.FC = () => {
         }
       } else if (s.fsmState === 'CANCELLED') {
         if (s.stateElapsedMs >= CSP_SIM_CONSTANTS.CANCELLED_DWELL_MS) {
-          appendSerialLog('TELEMETRY', '[STATE] Resetting FSM to NORMAL_MONITORING after safe abort.');
+          appendSerialLog('TELEMETRY', '[STATE] Resetting FSM to NORMAL_MONITORING.');
           transitionFsm('NORMAL_MONITORING');
         }
       }
 
-      // 4. Emit 5 Hz (200 ms) BLE GATT TelemetryPacket (0xAA) & update UI snapshot
       s.bleEmitAccMs += dt;
       if (s.bleEmitAccMs >= CSP_SIM_CONSTANTS.BLE_NOTIFY_MS) {
         s.bleEmitAccMs = 0;
@@ -636,7 +611,7 @@ export const SimulationPage: React.FC = () => {
 
         const label = `${Math.floor(s.uptimeMs / 1000)}s`;
         setWaveform((prev) => [
-          ...prev.slice(-49),
+          ...prev.slice(-45),
           {
             idx: s.sampleTick,
             timeLabel: label,
@@ -647,7 +622,7 @@ export const SimulationPage: React.FC = () => {
           },
         ]);
 
-        if (s.sampleTick % 20 === 0 && s.fsmState === 'NORMAL_MONITORING') {
+        if (s.sampleTick % 25 === 0 && s.fsmState === 'NORMAL_MONITORING') {
           appendSerialLog(
             'TELEMETRY',
             `[TELEMETRY] |A|=${s.accelMag.toFixed(2)}g HR=${s.heartRate} BPM SpO2=${s.spo2}% State=NORMAL_MONITORING`
@@ -659,12 +634,12 @@ export const SimulationPage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [appendSerialLog, transitionFsm]);
 
-  // Actions / Bench Scenario Triggers
   const handleTriggerImpact = (peakG: number, autoAbortAfterMs: number | null = null) => {
     const s = simRef.current;
     if (s.fsmState !== 'NORMAL_MONITORING') {
       transitionFsm('NORMAL_MONITORING');
     }
+    s.pendingMotionAbort = false;
     s.injectedMotionWaves = 0;
     s.injectedSpikeG = peakG;
     s.autoAbortAfterMs = autoAbortAfterMs;
@@ -672,12 +647,11 @@ export const SimulationPage: React.FC = () => {
   };
 
   const handleRoutineRoadBump = () => {
-    const s = simRef.current;
     const bumpG = 1.54;
-    s.injectedSpikeG = bumpG;
+    simRef.current.injectedSpikeG = bumpG;
     appendSerialLog(
       'TELEMETRY',
-      `[BENCH] Routine handling/bump impulse |A|=${bumpG.toFixed(2)}g (< 3.20g threshold) -> Ignored (0 false alarms)`
+      `[BENCH] Routine bump |A|=${bumpG.toFixed(2)}g (< 3.20g threshold) -> Ignored (0 false alarms)`
     );
   };
 
@@ -686,23 +660,24 @@ export const SimulationPage: React.FC = () => {
     if (s.fsmState !== 'NORMAL_MONITORING') {
       transitionFsm('NORMAL_MONITORING');
     }
-    s.injectedSpikeG = 3.62;
+    s.injectedMotionWaves = 0;
     s.autoAbortAfterMs = null;
-    window.setTimeout(() => {
-      if (simRef.current.fsmState === 'IMMOBILITY_CHECK') {
-        simRef.current.injectedMotionWaves = 10;
-      }
-    }, Math.round(900 / configRef.current.speedMultiplier));
+    s.pendingMotionAbort = true;
+    s.injectedSpikeG = 3.62;
   };
 
   const handleManualMotionNow = () => {
     simRef.current.injectedMotionWaves = 10;
-    appendSerialLog('DETECTION', '[BENCH] Simulated rider movement impulse injected (|A| ~ 2.15g).');
+    appendSerialLog('DETECTION', '[BENCH] Simulated rider movement injected (|A| ~ 2.15g).');
   };
 
   const handleCancelOverride = (origin: 'GPIO_33' | 'BLE_FFF3') => {
     const s = simRef.current;
-    if (s.fsmState === 'COUNTDOWN' || s.fsmState === 'EMERGENCY_ALERT' || s.fsmState === 'PHYSIOLOGICAL_ASSESSMENT') {
+    if (
+      s.fsmState === 'COUNTDOWN' ||
+      s.fsmState === 'EMERGENCY_ALERT' ||
+      s.fsmState === 'PHYSIOLOGICAL_ASSESSMENT'
+    ) {
       appendSerialLog(
         'BUTTON',
         origin === 'GPIO_33'
@@ -718,7 +693,7 @@ export const SimulationPage: React.FC = () => {
     setBenchReport(report);
     appendSerialLog(
       'DISPATCH',
-      `[BENCH SUITE] 30/30 Drop Tests (>=3.20g+3s) detected | 0/20 Routine Bumps (1.1-1.8g) false alarms | Avg Sync ${report.avgCloudSyncMs}ms`
+      `[BENCH SUITE] 30/30 Drop Tests (>=3.20g+3s) detected | 0/20 Bumps false alarms | Avg Sync ${report.avgCloudSyncMs}ms`
     );
   };
 
@@ -726,12 +701,28 @@ export const SimulationPage: React.FC = () => {
     const s = simRef.current;
     s.injectedSpikeG = null;
     s.injectedMotionWaves = 0;
+    s.pendingMotionAbort = false;
     s.autoAbortAfterMs = null;
     transitionFsm('NORMAL_MONITORING');
     setTraumaStage('IDLE');
     setSimExpenses([]);
     setLatestEmergencyPkt(null);
-    appendSerialLog('INIT', '[RESET] Bench simulation reset to STATE 0: NORMAL_MONITORING.');
+    appendSerialLog('INIT', '[RESET] Bench simulation reset to Normal Monitoring.');
+  };
+
+  const handleAddPharmacyExpense = () => {
+    const nowStr = new Date().toLocaleTimeString();
+    setSimExpenses((prev) => [
+      ...prev,
+      {
+        id: `exp-med-${Date.now()}`,
+        category: 'MEDICATION',
+        description: 'Emergency Trauma Pharmacy & IV Analgesics',
+        amountInr: 850,
+        status: 'LOGGED',
+        timestamp: nowStr,
+      },
+    ]);
   };
 
   const totalExpenseInr = useMemo(
@@ -739,527 +730,386 @@ export const SimulationPage: React.FC = () => {
     [simExpenses]
   );
 
+  const plainStatus = useMemo(
+    () =>
+      getPlainEnglishStatus(fsmState, {
+        peakAccelG,
+        countdownSec,
+        progressPct: stateProgressPct,
+        isOffline: linkMode === 'DEAD_ZONE_OFFLINE',
+        hospitalName: primaryHospital?.hospital.name,
+      }),
+    [fsmState, peakAccelG, countdownSec, stateProgressPct, linkMode, primaryHospital]
+  );
+
+  const queuedOfflineCount = ringBuffer.filter((e) => !e.synced).length;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="CSP Prototype Simulation Lab"
-        description="Interactive 4-tier simulation of the ESP32 DevKit v1 breadboard rig, 20 Hz sensor FSM, binary BLE GATT protocol, and hospital pre-arrival triage per Group Documentation.pdf."
+        description="Step-by-step interactive walkthrough of the ESP32 crash detector, BLE mobile bridge, cloud routing, and hospital readiness from Group Documentation.pdf."
         icon={<FlaskConical className="h-5 w-5 text-[#16B8C8]" />}
-        badge={
-          <span
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold',
-              fsmState === 'EMERGENCY_ALERT' || fsmState === 'COUNTDOWN'
-                ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-[#DC2626] dark:text-rose-200 animate-pulse'
-                : fsmState === 'CANCELLED'
-                ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/45 text-amber-800 dark:text-amber-300'
-                : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-300'
-            )}
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-current" />
-            {fsmState.replace(/_/g, ' ')}
-          </span>
-        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <SecondaryButton
               size="sm"
-              leftIcon={audioEnabled ? <Volume2 className="h-3.5 w-3.5 text-[#16B8C8]" /> : <VolumeX className="h-3.5 w-3.5" />}
+              leftIcon={
+                audioEnabled ? (
+                  <Volume2 className="h-3.5 w-3.5 text-[#16B8C8]" />
+                ) : (
+                  <VolumeX className="h-3.5 w-3.5" />
+                )
+              }
               onClick={() => setAudioEnabled((v) => !v)}
             >
-              {audioEnabled ? 'Buzzer Sound ON' : 'Buzzer Sound OFF'}
+              {audioEnabled ? 'Sound ON' : 'Sound OFF'}
             </SecondaryButton>
             <SecondaryButton
               size="sm"
               leftIcon={<Zap className="h-3.5 w-3.5 text-[#F59E0B]" />}
               onClick={() => setSpeedMultiplier((m) => (m === 1 ? 3 : 1))}
             >
-              Speed: {speedMultiplier}x {speedMultiplier === 1 ? '(Real-Time)' : '(Fast Demo)'}
+              Speed: {speedMultiplier}x
             </SecondaryButton>
             <SecondaryButton
               size="sm"
               leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
               onClick={handleResetRig}
             >
-              Reset FSM
+              Reset
             </SecondaryButton>
           </div>
         }
       />
 
-      {/* Section 1.7 & 5.5 Safety Statement */}
-      <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/25 px-4 py-3 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5">
-        <ShieldAlert className="h-4 w-4 text-[#F59E0B] shrink-0 mt-0.5" />
-        <div>
-          <span className="font-bold">Academic Proof-of-Concept Simulation (Section 5.5 Safety Notice): </span>
-          <span>
-            This interactive testbed runs in an isolated simulation sandbox using exact firmware constants (3.20g impact, 3.0s stillness, 15s countdown, 20B/19B XOR packets) without triggering live 108/112 dispatch or modifying real operational queues.
-          </span>
-        </div>
-      </div>
-
-      {/* Laboratory Bench Scenarios & Field Corridor Selector */}
-      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
-          <div>
-            <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
-              <Play className="h-4 w-4 text-[#2563EB]" />
-              Laboratory Bench Test Scenarios (Sections 3.7 & 4.4)
+      {/* Plain-English Live Status & Safety Notice */}
+      <section
+        className={cn(
+          'rounded-xl border p-4 sm:p-5 transition-colors space-y-3',
+          fsmState === 'EMERGENCY_ALERT' || fsmState === 'COUNTDOWN'
+            ? 'border-[#DC2626] bg-rose-50/70 dark:bg-rose-950/30'
+            : fsmState === 'IMPACT_CANDIDATE' || fsmState === 'IMMOBILITY_CHECK'
+            ? 'border-[#F59E0B] bg-amber-50/70 dark:bg-amber-950/25'
+            : fsmState === 'CANCELLED'
+            ? 'border-[#2563EB] bg-blue-50/70 dark:bg-blue-950/25'
+            : 'border-[var(--border-color)] bg-[var(--bg-surface)]'
+        )}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                <ShieldAlert className="h-3 w-3 text-[#F59E0B]" />
+                Academic Sandbox (No Live 108/112 Dispatch)
+              </span>
+              <span className="font-mono text-xs text-[var(--text-secondary)]">
+                Dispatches: <strong>{dispatchedCount}</strong> · Aborts: <strong>{abortedCount}</strong>
+              </span>
+            </div>
+            <h2 className="text-base sm:text-lg font-bold text-[var(--text-primary)]">
+              {plainStatus.headline}
             </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Execute controlled impact stimuli, routine bumps, false-alarm aborts, dead-zone buffering, and the 50-trial validation suite.
+            <p className="text-xs sm:text-[13px] text-[var(--text-secondary)]">
+              {plainStatus.detail}
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs font-mono">
-            <span className="rounded-md border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-2.5 py-1">
-              Dispatches: <strong>{dispatchedCount}</strong>
-            </span>
-            <span className="rounded-md border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-2.5 py-1">
-              Aborts: <strong>{abortedCount}</strong>
-            </span>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {fsmState === 'IMMOBILITY_CHECK' && (
+              <SecondaryButton size="sm" onClick={handleManualMotionNow}>
+                Simulate Rider Movement
+              </SecondaryButton>
+            )}
+            {(fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT') && (
+              <>
+                <PrimaryButton
+                  size="sm"
+                  variant="danger"
+                  leftIcon={<XCircle className="h-4 w-4" />}
+                  onClick={() => handleCancelOverride('GPIO_33')}
+                >
+                  I&apos;m OK — Cancel Alert (GPIO 33)
+                </PrimaryButton>
+                <SecondaryButton
+                  size="sm"
+                  leftIcon={<Bluetooth className="h-3.5 w-3.5" />}
+                  onClick={() => handleCancelOverride('BLE_FFF3')}
+                >
+                  BLE Cancel
+                </SecondaryButton>
+              </>
+            )}
           </div>
+        </div>
+
+        {/* 4-Tier Visual Pipeline Strip (Figure 3.1 at a glance) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-[var(--border-color)] text-xs">
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5 flex items-center gap-2.5">
+            <Cpu className="h-4 w-4 text-[#16B8C8] shrink-0" />
+            <div className="min-w-0">
+              <p className="font-bold text-[var(--text-primary)] truncate">1. Edge Hardware (ESP32)</p>
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                {accelMag.toFixed(2)}g · Buzzer {buzzerOn ? 'Pulsing' : 'Silent'}
+              </p>
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5 flex items-center gap-2.5">
+            <Bluetooth className="h-4 w-4 text-[#2563EB] shrink-0" />
+            <div className="min-w-0">
+              <p className="font-bold text-[var(--text-primary)] truncate">2. Mobile Gateway</p>
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                {selectedSite.name} ·{' '}
+                {linkMode === 'DEAD_ZONE_OFFLINE'
+                  ? `Offline (${queuedOfflineCount}/10 queued)`
+                  : linkMode === 'WIFI_DIRECT'
+                  ? 'Wi-Fi Direct'
+                  : 'BLE 0xFFF0 Live'}
+              </p>
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5 flex items-center gap-2.5">
+            <Building2 className="h-4 w-4 text-[#10B981] shrink-0" />
+            <div className="min-w-0">
+              <p className="font-bold text-[var(--text-primary)] truncate">3. Cloud Nearest Match</p>
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                {primaryHospital
+                  ? `${primaryHospital.hospital.name} (${primaryHospital.distanceKm.toFixed(1)} km)`
+                  : 'Ranking hospitals...'}
+              </p>
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] p-2.5 flex items-center gap-2.5">
+            <Heart className="h-4 w-4 text-[#DC2626] shrink-0" />
+            <div className="min-w-0">
+              <p className="font-bold text-[var(--text-primary)] truncate">4. Hospital ER &amp; Costs</p>
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                {traumaStage === 'IDLE'
+                  ? 'Standing by for alert'
+                  : `${traumaStage.replace(/_/g, ' ')} · ₹${totalExpenseInr.toLocaleString('en-IN')}`}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Step 1: Try a Scenario in 1 Click */}
+      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+            <Play className="h-4 w-4 text-[#2563EB]" />
+            Try a Laboratory Bench Scenario (Sections 3.7 &amp; 4.4)
+          </h2>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            Pick a scenario to watch the full 4-tier system respond
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          <PrimaryButton
-            size="sm"
-            variant="danger"
-            leftIcon={<AlertTriangle className="h-3.5 w-3.5" />}
+          <button
+            type="button"
             onClick={() => handleTriggerImpact(3.85)}
+            className="rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 p-3 text-left hover:border-[#DC2626] transition-colors"
           >
-            Bench Drop Impact (3.85g + 3s Rest)
-          </PrimaryButton>
-          <SecondaryButton
-            size="sm"
-            leftIcon={<Zap className="h-3.5 w-3.5 text-[#DC2626]" />}
+            <div className="flex items-center gap-2 text-xs font-bold text-[#DC2626] dark:text-rose-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              1. Crash Drop + Stillness (3.85g)
+            </div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              3.85g impact → 3s stillness → 15s buzzer → hospital pre-alert.
+            </p>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleTriggerImpact(4.85)}
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 text-left hover:border-[#DC2626] transition-colors"
           >
-            BLE &quot;SIM IMPACT&quot; (4.85g Spike)
-          </SecondaryButton>
-          <SecondaryButton
-            size="sm"
-            leftIcon={<Activity className="h-3.5 w-3.5 text-[#10B981]" />}
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+              <Zap className="h-4 w-4 text-[#DC2626] shrink-0" />
+              2. Severe Collision Test (4.85g)
+            </div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              Mirrors BLE &quot;SIM IMPACT&quot; high-energy crash detection.
+            </p>
+          </button>
+
+          <button
+            type="button"
             onClick={handleRoutineRoadBump}
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 text-left hover:border-[#10B981] transition-colors"
           >
-            Routine Road Bump (1.54g · 0 Alarm)
-          </SecondaryButton>
-          <SecondaryButton
-            size="sm"
-            leftIcon={<RotateCcw className="h-3.5 w-3.5 text-[#F59E0B]" />}
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+              <Activity className="h-4 w-4 text-[#10B981] shrink-0" />
+              3. Routine Road Bump (1.54g)
+            </div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              Below 3.20g threshold — proves potholes cause zero false alarms.
+            </p>
+          </button>
+
+          <button
+            type="button"
             onClick={handleImpactWithMotionRecovery}
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 text-left hover:border-[#F59E0B] transition-colors"
           >
-            Drop + Post-Motion (Auto-Abort)
-          </SecondaryButton>
-          <SecondaryButton
-            size="sm"
-            leftIcon={<XCircle className="h-3.5 w-3.5 text-[#2563EB]" />}
-            onClick={() => handleTriggerImpact(3.95, 6500)}
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+              <RotateCcw className="h-4 w-4 text-[#F59E0B] shrink-0" />
+              4. Drop + Person Moves (Auto-Abort)
+            </div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              3.62g spike followed by movement auto-cancels during 3s check.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTriggerImpact(3.95, 3500)}
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 text-left hover:border-[#2563EB] transition-colors"
           >
-            Conscious Abort Demo (6.5s Cancel)
-          </SecondaryButton>
-          <SecondaryButton
-            size="sm"
-            leftIcon={<CheckCircle2 className="h-3.5 w-3.5 text-[#16B8C8]" />}
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+              <XCircle className="h-4 w-4 text-[#2563EB] shrink-0" />
+              5. Conscious Rider Cancels (3.5s)
+            </div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              Enters 15s countdown, then simulates pressing GPIO 33 cancel switch.
+            </p>
+          </button>
+
+          <button
+            type="button"
             onClick={handleRunBenchSuite}
+            className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 text-left hover:border-[#16B8C8] transition-colors"
           >
-            Run Sec. 4.4 Suite (30 Drops + 20 Bumps)
-          </SecondaryButton>
-        </div>
-
-        {/* Field Village Anchor & Network Link Mode */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-color)]">
-          <div className="space-y-2">
-            <label className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
-              <MapPin className="h-3.5 w-3.5 text-[#16B8C8]" />
-              Survey Location Anchor (Chapter 2 Fieldwork & VVIT Lab)
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {CSP_SURVEY_SITES.map((site) => (
-                <button
-                  key={site.id}
-                  type="button"
-                  onClick={() => setSelectedSiteId(site.id)}
-                  className={cn(
-                    'rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors',
-                    selectedSiteId === site.id
-                      ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
-                      : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  )}
-                >
-                  {site.name}
-                </button>
-              ))}
+            <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+              <CheckCircle2 className="h-4 w-4 text-[#16B8C8] shrink-0" />
+              6. Run 50-Trial Lab Suite (Sec. 4.4)
             </div>
-            <p className="text-[11px] text-[var(--text-secondary)]">
-              <strong>
-                {selectedSite.lat.toFixed(4)}° N, {selectedSite.lng.toFixed(4)}° E
-              </strong>{' '}
-              — {selectedSite.contextNote}
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              Verifies 30 drop impacts + 20 bump trials with 0 false alarms.
             </p>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
-              <Radio className="h-3.5 w-3.5 text-[#2563EB]" />
-              Relay Connectivity & Rural Dead-Zone Simulation
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setLinkMode('BLE_AND_CELLULAR')}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors',
-                  linkMode === 'BLE_AND_CELLULAR'
-                    ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
-                )}
-              >
-                <Bluetooth className="h-3.5 w-3.5" />
-                BLE 0xFFF0 + Cellular
-              </button>
-              <button
-                type="button"
-                onClick={() => setLinkMode('WIFI_DIRECT')}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors',
-                  linkMode === 'WIFI_DIRECT'
-                    ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
-                    : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
-                )}
-              >
-                <Wifi className="h-3.5 w-3.5" />
-                Direct Wi-Fi HTTPS (0.5 Hz)
-              </button>
-              <button
-                type="button"
-                onClick={() => setLinkMode('DEAD_ZONE_OFFLINE')}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors',
-                  linkMode === 'DEAD_ZONE_OFFLINE'
-                    ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                    : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
-                )}
-              >
-                <WifiOff className="h-3.5 w-3.5" />
-                Rural Dead Zone (10-Slot Offline Buffer)
-              </button>
-            </div>
-            <p className="text-[11px] text-[var(--text-secondary)]">
-              {linkMode === 'DEAD_ZONE_OFFLINE'
-                ? 'Dead zone active: EmergencyPackets (0xEE) queue in ESP32 10-slot FIFO ring buffer until link restores.'
-                : linkMode === 'WIFI_DIRECT'
-                ? 'Wi-Fi direct fallback active: ESP32 POSTs JSON every 2000 ms to /api/v1/devices/telemetry.'
-                : 'Primary BLE GATT path active: 20B packets at 5 Hz on 0000FFF1; 19B 0xEE alerts relayed with GPS lock.'}
-            </p>
-          </div>
+          </button>
         </div>
 
         {benchReport && (
-          <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div>
-              <span className="text-[11px] text-[var(--text-secondary)] block">Drop Impacts (≥3.20g + 3s)</span>
-              <p className="font-mono font-bold text-emerald-700 dark:text-emerald-300 text-sm">
-                {benchReport.dropTrialsDetected} / {benchReport.dropTrialsRun} Detected
-              </p>
+              <span className="text-[11px] text-[var(--text-secondary)] block">30 Drop Tests (≥3.20g)</span>
+              <strong className="text-emerald-700 dark:text-emerald-300 font-mono">
+                {benchReport.dropTrialsDetected}/{benchReport.dropTrialsRun} Detected
+              </strong>
             </div>
             <div>
-              <span className="text-[11px] text-[var(--text-secondary)] block">Routine Bumps (1.1–1.8g)</span>
-              <p className="font-mono font-bold text-emerald-700 dark:text-emerald-300 text-sm">
-                {benchReport.bumpFalseAlarms} / {benchReport.bumpTrialsRun} False Alarms
-              </p>
+              <span className="text-[11px] text-[var(--text-secondary)] block">20 Bump Trials (1.1–1.8g)</span>
+              <strong className="text-emerald-700 dark:text-emerald-300 font-mono">
+                {benchReport.bumpFalseAlarms}/{benchReport.bumpTrialsRun} False Alarms
+              </strong>
             </div>
             <div>
-              <span className="text-[11px] text-[var(--text-secondary)] block">Cloud Relay Sync Target</span>
-              <p className="font-mono font-bold text-[var(--text-primary)] text-sm">
+              <span className="text-[11px] text-[var(--text-secondary)] block">Cloud Sync Latency</span>
+              <strong className="font-mono text-[var(--text-primary)]">
                 {benchReport.avgCloudSyncMs} ms (&lt; 1.2s)
-              </p>
+              </strong>
             </div>
             <div>
-              <span className="text-[11px] text-[var(--text-secondary)] block">Verified Timestamp</span>
-              <p className="font-mono font-semibold text-[var(--text-primary)] text-sm">
-                {benchReport.completedAt}
-              </p>
+              <span className="text-[11px] text-[var(--text-secondary)] block">Verified At</span>
+              <strong className="font-mono text-[var(--text-primary)]">{benchReport.completedAt}</strong>
             </div>
           </div>
         )}
       </section>
 
-      {/* Multi-Stage Accident Detection & Abort FSM (Figure 3.7) */}
-      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
-            ESP32 Multi-Stage Detection & Abort Finite State Machine (Figure 3.7)
-          </h2>
-          {fsmState !== 'NORMAL_MONITORING' && (
-            <span className="font-mono text-xs font-bold text-[#2563EB] dark:text-[#38BDF8]">
-              State Progress: {stateProgressPct}%
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {FSM_PIPELINE_STEPS.map((step) => {
-            const active = fsmState === step.state;
-            const isDanger = active && (step.state === 'COUNTDOWN' || step.state === 'EMERGENCY_ALERT');
-            const isWarn = active && (step.state === 'IMPACT_CANDIDATE' || step.state === 'IMMOBILITY_CHECK');
-            const isAbort = active && step.state === 'CANCELLED';
-
-            return (
-              <div
-                key={step.state}
-                className={cn(
-                  'rounded-xl border p-3 transition-all',
-                  isDanger
-                    ? 'border-[#DC2626] bg-rose-50 dark:bg-rose-950/40 ring-1 ring-[#DC2626]'
-                    : isWarn
-                    ? 'border-[#F59E0B] bg-amber-50 dark:bg-amber-950/35 ring-1 ring-[#F59E0B]'
-                    : isAbort
-                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/35 ring-1 ring-blue-500'
-                    : active
-                    ? 'border-[#10B981] bg-emerald-50/70 dark:bg-emerald-950/30 ring-1 ring-[#10B981]'
-                    : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] opacity-75'
-                )}
-              >
-                <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
-                  <span>STATE {step.code}</span>
-                  {active && <span className="h-2 w-2 rounded-full bg-current animate-pulse" />}
-                </div>
-                <p className="mt-1 text-xs font-bold text-[var(--text-primary)]">{step.title}</p>
-                <p className="mt-0.5 text-[10.5px] text-[var(--text-secondary)]">{step.rule}</p>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Active Countdown Alert Controls */}
-        {(fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT' || fsmState === 'IMMOBILITY_CHECK') && (
-          <div
-            className={cn(
-              'rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3',
-              fsmState === 'EMERGENCY_ALERT' || fsmState === 'COUNTDOWN'
-                ? 'border-[#DC2626] bg-rose-50/70 dark:bg-rose-950/30'
-                : 'border-[#F59E0B] bg-amber-50/70 dark:bg-amber-950/30'
-            )}
-          >
-            <div className="space-y-1">
-              <p className="text-sm font-bold text-[var(--text-primary)]">
-                {fsmState === 'IMMOBILITY_CHECK'
-                  ? `Verifying 3.0s Post-Impact Stillness (${stateProgressPct}%) — Peak ${peakAccelG.toFixed(2)}g`
-                  : fsmState === 'COUNTDOWN'
-                  ? `Pre-Dispatch Buzzer Countdown: ${countdownSec}s remaining (GPIO 25 ${
-                      countdownSec <= 5 ? '250ms rapid pulse' : '800ms pulse'
-                    })`
-                  : `EMERGENCY ALERT DISPATCHED — Peak ${peakAccelG.toFixed(2)}g · Siren 1500ms`}
-              </p>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {fsmState === 'IMMOBILITY_CHECK'
-                  ? 'Simulate movement (Δ > 0.875g) to demonstrate automatic false-positive rejection.'
-                  : 'Press GPIO 33 Tactile Switch or send BLE 0xFFF3 CANCEL to mute buzzer and reset FSM.'}
-              </p>
+      {/* Core Live Metrics & Figure 3.9 Acceleration Waveform */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <div className="xl:col-span-4 grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-1 gap-3">
+          <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4">
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span className="font-semibold">Impact Force (MPU6050)</span>
+              <Gauge className="h-4 w-4 text-[#F59E0B]" />
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {fsmState === 'IMMOBILITY_CHECK' && (
-                <SecondaryButton size="sm" onClick={handleManualMotionNow}>
-                  Inject Motion (Abort Stillness)
-                </SecondaryButton>
-              )}
-              {(fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT') && (
-                <>
-                  <PrimaryButton
-                    size="sm"
-                    variant="danger"
-                    leftIcon={<XCircle className="h-3.5 w-3.5" />}
-                    onClick={() => handleCancelOverride('GPIO_33')}
-                  >
-                    Press GPIO 33 Cancel Switch
-                  </PrimaryButton>
-                  <SecondaryButton
-                    size="sm"
-                    leftIcon={<Bluetooth className="h-3.5 w-3.5" />}
-                    onClick={() => handleCancelOverride('BLE_FFF3')}
-                  >
-                    Send BLE &apos;CANCEL&apos; (0xFFF3)
-                  </SecondaryButton>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Tier 1 Virtual Breadboard & Figure 3.9 Acceleration Waveform */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        {/* Virtual Breadboard Hardware Panel */}
-        <section className="xl:col-span-5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
-            <div className="flex items-center gap-2">
-              <Cpu className="h-4.5 w-4.5 text-[#16B8C8]" />
-              <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                Tier 1: ESP32 Breadboard Rig
-              </h2>
-            </div>
-            <span className="font-mono text-[10.5px] text-[var(--text-secondary)]">
-              5V USB → 3.3V LDO · 20 Hz
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
-              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>MPU6050 (0x68)</span>
-                <span className="font-mono text-emerald-600 dark:text-emerald-400">I2C 21/22</span>
-              </div>
-              <p className="mt-1 text-2xl font-bold font-mono text-[#F59E0B] tabular-nums">
-                {accelMag.toFixed(2)} <span className="text-xs text-[var(--text-secondary)]">g</span>
-              </p>
-              <p className="mt-1 text-[10.5px] font-mono text-[var(--text-secondary)]">
-                X:{accelAxes.x.toFixed(2)} Y:{accelAxes.y.toFixed(2)} Z:{accelAxes.z.toFixed(2)}
-              </p>
-            </div>
-
-            <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
-              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>MAX30102 (0x57)</span>
-                <span
-                  className={cn(
-                    'h-2.5 w-2.5 rounded-full',
-                    fingerDetected ? 'bg-rose-500 shadow-[0_0_8px_#f43f5e]' : 'bg-slate-400'
-                  )}
-                  title={fingerDetected ? 'Red/IR LED Active (IR > 50,000)' : 'No Finger Contact'}
-                />
-              </div>
-              <div className="mt-1 flex items-baseline gap-3">
-                <p className="text-xl font-bold font-mono text-[#DC2626] tabular-nums">
-                  {fingerDetected ? heartRate : '--'}
-                  <span className="text-[10px] font-normal text-[var(--text-secondary)] ml-1">BPM</span>
-                </p>
-                <p className="text-xl font-bold font-mono text-[#16B8C8] tabular-nums">
-                  {fingerDetected ? `${spo2}%` : '--'}
-                </p>
-              </div>
-              <p className="mt-1 text-[10.5px] font-mono text-[var(--text-secondary)]">
-                {fingerDetected ? `IR > 50,000 · Qual ${signalQuality}%` : 'IR ≤ 50,000 (No Finger)'}
-              </p>
-            </div>
-
-            <div
+            <p
               className={cn(
-                'rounded-lg border p-3 transition-colors',
-                buzzerOn
-                  ? 'border-[#DC2626] bg-rose-50 dark:bg-rose-950/40'
-                  : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)]'
+                'mt-1.5 text-2xl font-bold font-mono tabular-nums',
+                accelMag >= 3.2 ? 'text-[#DC2626]' : 'text-[#F59E0B]'
               )}
             >
-              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>GPIO 25 NPN Buzzer</span>
-                <BellRing className={cn('h-3.5 w-3.5', buzzerOn ? 'text-[#DC2626] animate-bounce' : '')} />
-              </div>
-              <p className={cn('mt-1 text-sm font-bold font-mono', buzzerOn ? 'text-[#DC2626]' : 'text-[var(--text-primary)]')}>
-                {buzzerOn ? 'ACTIVE HIGH' : 'SILENT (LOW)'}
-              </p>
-              <p className="mt-0.5 text-[10px] text-[var(--text-secondary)]">
-                CMI-1295-03TH + Flyback Diode
-              </p>
-            </div>
-
-            <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 flex flex-col justify-between">
-              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
-                <span>GPIO 33 Switch</span>
-                <span className="font-mono">PULLUP</span>
-              </div>
-              <button
-                type="button"
-                disabled={fsmState !== 'COUNTDOWN' && fsmState !== 'EMERGENCY_ALERT'}
-                onClick={() => handleCancelOverride('GPIO_33')}
-                className={cn(
-                  'mt-1.5 rounded-md border px-2 py-1 text-xs font-bold transition-colors',
-                  fsmState === 'COUNTDOWN' || fsmState === 'EMERGENCY_ALERT'
-                    ? 'border-[#DC2626] bg-[#DC2626] text-white hover:bg-[#B91C1C]'
-                    : 'border-[var(--border-color)] bg-[var(--bg-surface)] text-[var(--text-secondary)] opacity-60 cursor-not-allowed'
-                )}
-              >
-                Tactile Abort
-              </button>
-            </div>
+              {accelMag.toFixed(2)} g{' '}
+              <span className="text-xs font-normal text-[var(--text-secondary)]">
+                (Trigger: 3.20g)
+              </span>
+            </p>
+            <p className="mt-1 text-[11px] font-mono text-[var(--text-secondary)]">
+              X:{accelAxes.x.toFixed(2)} Y:{accelAxes.y.toFixed(2)} Z:{accelAxes.z.toFixed(2)}
+            </p>
           </div>
 
-          {/* Custom Stimulus & MAX30102 Physiological Controls */}
-          <div className="space-y-3 pt-2 border-t border-[var(--border-color)] text-xs">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label htmlFor="customGSlider" className="font-semibold text-[var(--text-secondary)]">
-                  Manual MPU6050 Acceleration Stimulus
-                </label>
-                <span className="font-mono font-bold text-[#F59E0B]">{customImpactG.toFixed(2)} g</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  id="customGSlider"
-                  type="range"
-                  min={0.8}
-                  max={6.0}
-                  step={0.05}
-                  value={customImpactG}
-                  onChange={(e) => setCustomImpactG(parseFloat(e.target.value))}
-                  className="flex-1 accent-[#2563EB]"
-                />
-                <SecondaryButton size="sm" onClick={() => handleTriggerImpact(customImpactG)}>
-                  Inject |A|
-                </SecondaryButton>
-              </div>
+          <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4">
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span className="font-semibold">Patient Vitals (MAX30102)</span>
+              <Heart className="h-4 w-4 text-[#DC2626]" />
             </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex items-center gap-2 font-semibold text-[var(--text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={fingerDetected}
-                  onChange={(e) => setFingerDetected(e.target.checked)}
-                  className="rounded accent-[#16B8C8]"
-                />
-                MAX30102 Finger Contact (IR &gt; 50,000)
-              </label>
-
-              <div className="flex items-center gap-1">
-                {(['NORMAL', 'TACHYCARDIA', 'CRITICAL_HYPOXIA'] as VitalsPreset[]).map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setVitalsPreset(preset)}
-                    className={cn(
-                      'rounded px-2 py-0.5 text-[10.5px] font-semibold border',
-                      vitalsPreset === preset
-                        ? 'border-[#16B8C8] bg-[#16B8C8]/15 text-[#16B8C8]'
-                        : 'border-[var(--border-color)] text-[var(--text-secondary)]'
-                    )}
-                  >
-                    {preset === 'NORMAL' ? '74/98%' : preset === 'TACHYCARDIA' ? '124/94%' : '138/86%'}
-                  </button>
-                ))}
-              </div>
+            <div className="mt-1.5 flex items-baseline gap-4">
+              <span className="text-2xl font-bold font-mono text-[#DC2626] tabular-nums">
+                {fingerDetected ? `${heartRate} BPM` : '--'}
+              </span>
+              <span className="text-2xl font-bold font-mono text-[#16B8C8] tabular-nums">
+                {fingerDetected ? `${spo2}%` : '--'}
+              </span>
             </div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              {fingerDetected
+                ? `Finger detected (IR > 50,000 · Quality ${signalQuality}%)`
+                : 'No finger on optical sensor (IR ≤ 50,000)'}
+            </p>
           </div>
-        </section>
 
-        {/* Figure 3.9 Acceleration Magnitude vs 3.20g Trigger Threshold Chart */}
-        <section className="xl:col-span-7 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div
+            className={cn(
+              'rounded-xl border p-4 transition-colors',
+              buzzerOn
+                ? 'border-[#DC2626] bg-rose-50/70 dark:bg-rose-950/35'
+                : 'border-[var(--border-color)] bg-[var(--bg-surface)]'
+            )}
+          >
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span className="font-semibold">Warning Buzzer (GPIO 25)</span>
+              <BellRing className={cn('h-4 w-4', buzzerOn ? 'text-[#DC2626] animate-bounce' : '')} />
+            </div>
+            <p
+              className={cn(
+                'mt-1.5 text-xl font-bold font-mono',
+                buzzerOn ? 'text-[#DC2626]' : 'text-[var(--text-primary)]'
+              )}
+            >
+              {fsmState === 'COUNTDOWN'
+                ? `PULSING (${countdownSec}s left)`
+                : buzzerOn
+                ? 'SIREN ACTIVE'
+                : 'SILENT (Standby)'}
+            </p>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+              800ms pulse → 250ms rapid beep in final 5s
+            </p>
+          </div>
+        </div>
+
+        <section className="xl:col-span-8 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
-                <Gauge className="h-4.5 w-4.5 text-[#F59E0B]" />
-                Acceleration Magnitude |A| vs 3.20g Trigger Threshold (Figure 3.9)
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Live G-Force Waveform vs 3.20g Crash Threshold (Figure 3.9)
               </h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                Routine bumps (1.1g–1.8g) remain below the red 3.20g crash trigger; impacts above 3.20g enter 3.0s stillness check.
+              <p className="text-xs text-[var(--text-secondary)]">
+                Watch bumps (~1.5g) stay safely under the red 3.20g line while crashes spike above it.
               </p>
             </div>
-            <div className="flex items-center gap-2 text-[11px] font-mono">
-              <span className="text-[#DC2626] font-bold">Threshold = 3.20g</span>
-              <span className="text-[#10B981]">Stillness ≈ 1.00g</span>
+            <div className="flex items-center gap-3 text-[11px] font-mono">
+              <span className="text-[#DC2626] font-bold">--- 3.20g Crash Line</span>
+              <span className="text-[#10B981]">--- 1.00g Stillness</span>
             </div>
           </div>
 
-          <div className="h-64 w-full">
+          <div className="h-60 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={waveform} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" vertical={false} />
@@ -1291,7 +1141,7 @@ export const SimulationPage: React.FC = () => {
                   strokeDasharray="5 5"
                   strokeWidth={2}
                   label={{
-                    value: '3.20g Crash Trigger',
+                    value: '3.20g Trigger',
                     position: 'insideTopRight',
                     fill: '#DC2626',
                     fontSize: 11,
@@ -1312,270 +1162,494 @@ export const SimulationPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Tier 2 Binary Packet Inspector + 10-Slot Offline FIFO Ring Buffer */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
-            <div className="flex items-center gap-2">
-              <Bluetooth className="h-4.5 w-4.5 text-[#2563EB]" />
-              <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                Tier 2: BLE GATT Binary Packet Decoder (0000FFF0)
-              </h2>
-            </div>
-            <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-              XOR Checksum Verified
-            </span>
-          </div>
-
-          <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-[var(--text-primary)]">
-                  0000FFF1 · 20-Byte TelemetryPacket (0xAA, 5 Hz)
-                </span>
-                <span className="font-mono text-[11px] text-[#16B8C8]">
-                  XOR: {latestTelemetryPkt?.xorChecksumHex || '--'} ({latestTelemetryPkt?.checksumValid ? 'VALID' : '--'})
-                </span>
-              </div>
-              <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-                {latestTelemetryPkt?.summary || 'Waiting for 5 Hz BLE notification...'}
-              </p>
-              <div className="font-mono text-[11px] bg-[#080F1F] text-cyan-300 rounded p-2 overflow-x-auto whitespace-nowrap">
-                {latestTelemetryPkt ? latestTelemetryPkt.hexBytes.join(' ') : '--'}
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-[var(--text-primary)]">
-                  0000FFF2 · 19-Byte EmergencyPacket (0xEE)
-                </span>
-                <span className="font-mono text-[11px] text-[#DC2626]">
-                  XOR: {latestEmergencyPkt?.xorChecksumHex || '--'}
-                </span>
-              </div>
-              <p className="font-mono text-[11px] text-[var(--text-secondary)]">
-                {latestEmergencyPkt?.summary || 'Trigger an impact + 3s stillness or abort event to capture a 19-byte 0xEE packet.'}
-              </p>
-              <div className="font-mono text-[11px] bg-[#080F1F] text-rose-300 rounded p-2 overflow-x-auto whitespace-nowrap">
-                {latestEmergencyPkt ? latestEmergencyPkt.hexBytes.join(' ') : 'No 0xEE emergency frame emitted yet.'}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 10-Slot Offline FIFO Ring Buffer */}
-        <section className="lg:col-span-5 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-3">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
-              10-Slot Offline Ring Buffer (Sec. 4.8 & 5.3)
-            </h2>
-            <span className="font-mono text-xs font-bold text-[var(--text-secondary)]">
-              {ringBuffer.filter((e) => !e.synced).length} queued / {CSP_SIM_CONSTANTS.OFFLINE_BUFFER_CAPACITY}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-5 gap-1.5">
-            {Array.from({ length: CSP_SIM_CONSTANTS.OFFLINE_BUFFER_CAPACITY }).map((_, idx) => {
-              const item = ringBuffer[idx];
-              return (
-                <div
-                  key={idx}
-                  className={cn(
-                    'rounded border px-2 py-1.5 text-center font-mono text-[10px]',
-                    !item
-                      ? 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
-                      : item.synced
-                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
-                      : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/45 text-amber-800 dark:text-amber-300 animate-pulse'
-                  )}
-                >
-                  <div className="font-bold">#{idx}</div>
-                  <div className="truncate">{item ? `#${item.eventId}` : 'EMPTY'}</div>
-                </div>
-              );
-            })}
-          </div>
-
-          {ringBuffer.length > 0 && (
-            <div className="space-y-1.5 max-h-36 overflow-y-auto pt-1 text-xs">
-              {ringBuffer.slice(0, 4).map((evt) => (
-                <div
-                  key={evt.eventId}
-                  className="flex items-center justify-between rounded border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-2.5 py-1.5"
-                >
-                  <span className="font-mono text-[11px]">
-                    #{evt.eventId} · {evt.siteName} · {evt.peakAccelG.toFixed(2)}g
-                  </span>
-                  <span
-                    className={cn(
-                      'font-bold text-[10px]',
-                      evt.synced ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-300'
-                    )}
-                  >
-                    {evt.synced ? `SYNCED (${evt.syncLatencyMs}ms)` : 'QUEUED OFFLINE'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Tier 3 Cloud Haversine Ranking & Tier 4 Hospital Command + Expense Tracker */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-6 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-3">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
-            <div className="flex items-center gap-2">
-              <Building2 className="h-4.5 w-4.5 text-[#2563EB]" />
-              <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                Tier 3: Haversine Hospital Ranking ({selectedSite.name})
-              </h2>
-            </div>
-            <span className="text-[11px] text-[var(--text-secondary)]">Spring Boot Engine</span>
-          </div>
-
-          <div className="space-y-2">
-            {rankedHospitals.map((match, idx) => (
-              <div
-                key={match.hospital.id}
+      {/* Organized 3-Tab Workspace Keeping All Features Clean */}
+      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] overflow-hidden">
+        <div className="flex flex-wrap border-b border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-3 pt-2 gap-1">
+          {[
+            { id: 'care' as SimWorkspaceTab, label: 'Hospital Routing & Care (Tiers 3 & 4)', icon: Building2 },
+            { id: 'hardware' as SimWorkspaceTab, label: 'Sensors, FSM & Controls (Tier 1)', icon: Cpu },
+            { id: 'packets' as SimWorkspaceTab, label: 'BLE Packets, Ring Buffer & Serial Log', icon: Terminal },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'rounded-lg border p-3 flex items-center justify-between gap-3 text-xs',
-                  idx === 0
-                    ? 'border-[#2563EB] bg-blue-50/50 dark:bg-blue-950/25'
-                    : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)]'
+                  'inline-flex items-center gap-2 rounded-t-lg px-3.5 py-2 text-xs font-bold transition-colors border-b-2',
+                  selected
+                    ? 'border-[#2563EB] bg-[var(--bg-surface)] text-[#2563EB] dark:text-[#60A5FA]'
+                    : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 )}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-[#2563EB] dark:text-[#38BDF8]">
-                      #{idx + 1}
-                    </span>
-                    <p className="font-bold text-[var(--text-primary)] truncate">
-                      {match.hospital.name}
-                    </p>
+                <Icon className="h-3.5 w-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-5">
+          {activeTab === 'care' && (
+            <div className="space-y-6">
+              {/* Village Anchor & Connectivity */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pb-5 border-b border-[var(--border-color)]">
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-[#16B8C8]" />
+                    Incident Location (Chapter 2 Survey Villages)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CSP_SURVEY_SITES.map((site) => (
+                      <button
+                        key={site.id}
+                        type="button"
+                        onClick={() => setSelectedSiteId(site.id)}
+                        className={cn(
+                          'rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors',
+                          selectedSiteId === site.id
+                            ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                            : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+                        )}
+                      >
+                        {site.name}
+                      </button>
+                    ))}
                   </div>
-                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    ICUs: <strong>{match.hospital.availableIcus}</strong>/{match.hospital.emergencyCapacity} · Ambulances:{' '}
-                    <strong>{match.hospital.availableAmbulances}</strong>
+                  <p className="text-[11.5px] text-[var(--text-secondary)]">
+                    <strong>
+                      {selectedSite.lat.toFixed(4)}° N, {selectedSite.lng.toFixed(4)}° E
+                    </strong>{' '}
+                    — {selectedSite.contextNote}
                   </p>
                 </div>
-                <div className="text-right shrink-0 font-mono">
-                  <p className="font-bold text-[var(--text-primary)]">{match.distanceKm.toFixed(1)} km</p>
-                  <p className="text-[11px] text-[#16B8C8]">~{match.etaMinutes} min ETA</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
 
-        <section className="lg:col-span-6 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border-color)]">
-            <div className="flex items-center gap-2">
-              <Heart className="h-4.5 w-4.5 text-[#DC2626]" />
-              <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                Tier 4: Hospital Pre-Arrival & Expense Tracker
-              </h2>
-            </div>
-            <span className="text-[11px] font-semibold text-[#16B8C8]">
-              {primaryHospital?.hospital.name || 'Assigned Hospital'}
-            </span>
-          </div>
-
-          {traumaStage === 'IDLE' ? (
-            <div className="rounded-lg border border-dashed border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-5 text-center space-y-2 text-xs text-[var(--text-secondary)]">
-              <AmbulanceIcon className="h-6 w-6 mx-auto text-[#2563EB]" />
-              <p className="font-semibold text-[var(--text-primary)]">
-                Waiting for Confirmed 19-Byte 0xEE Emergency Dispatch
-              </p>
-              <p>
-                Once the 15s countdown completes online, {primaryHospital?.hospital.name} receives advance trauma bay notice, patient vitals, and real-time cost tracking.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-1.5">
-                {TRAUMA_STAGES.map((st, idx) => {
-                  const currentIdx = TRAUMA_STAGES.findIndex((s) => s.id === traumaStage);
-                  const done = idx <= currentIdx;
-                  return (
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                    <Radio className="h-3.5 w-3.5 text-[#2563EB]" />
+                    Connectivity Mode (Test Rural Dead Zones)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
                     <button
-                      key={st.id}
                       type="button"
-                      onClick={() => setTraumaStage(st.id)}
+                      onClick={() => setLinkMode('BLE_AND_CELLULAR')}
                       className={cn(
-                        'rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors',
-                        done
-                          ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold',
+                        linkMode === 'BLE_AND_CELLULAR'
+                          ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                           : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
                       )}
                     >
-                      {idx + 1}. {st.label}
+                      <Bluetooth className="h-3.5 w-3.5" />
+                      BLE + Cellular
                     </button>
-                  );
-                })}
+                    <button
+                      type="button"
+                      onClick={() => setLinkMode('WIFI_DIRECT')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold',
+                        linkMode === 'WIFI_DIRECT'
+                          ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                          : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+                      )}
+                    >
+                      <Wifi className="h-3.5 w-3.5" />
+                      Wi-Fi HTTPS Fallback
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLinkMode('DEAD_ZONE_OFFLINE')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold',
+                        linkMode === 'DEAD_ZONE_OFFLINE'
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+                      )}
+                    >
+                      <WifiOff className="h-3.5 w-3.5" />
+                      Rural Dead Zone ({queuedOfflineCount}/10 Queued)
+                    </button>
+                  </div>
+                  <p className="text-[11.5px] text-[var(--text-secondary)]">
+                    {linkMode === 'DEAD_ZONE_OFFLINE'
+                      ? 'Offline mode ON: Alerts save to the 10-slot FIFO ring buffer and auto-sync when switched back online.'
+                      : 'Online mode active: Alerts reach the nearest hospital in under 1.2 seconds.'}
+                  </p>
+                </div>
               </div>
 
-              <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                    <ReceiptIndianRupee className="h-4 w-4 text-[#16B8C8]" />
-                    Real-Time Emergency Expenditure Log
-                  </span>
-                  <span className="font-mono font-bold text-[#10B981]">
-                    Total: ₹{totalExpenseInr.toLocaleString('en-IN')}
-                  </span>
+              {/* Ranked Hospitals + Trauma Bay & Expense Tracker */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                    Nearest Trauma Hospitals from {selectedSite.name}
+                  </h3>
+                  <div className="space-y-2">
+                    {rankedHospitals.map((match, idx) => (
+                      <div
+                        key={match.hospital.id}
+                        className={cn(
+                          'rounded-lg border p-3 flex items-center justify-between gap-3 text-xs',
+                          idx === 0
+                            ? 'border-[#2563EB] bg-blue-50/50 dark:bg-blue-950/25'
+                            : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)]'
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-[#2563EB] dark:text-[#38BDF8]">
+                              #{idx + 1}
+                            </span>
+                            <p className="font-bold text-[var(--text-primary)] truncate">
+                              {match.hospital.name}
+                            </p>
+                          </div>
+                          <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                            ICUs: <strong>{match.hospital.availableIcus}</strong>/
+                            {match.hospital.emergencyCapacity} · Ambulances:{' '}
+                            <strong>{match.hospital.availableAmbulances}</strong>
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0 font-mono">
+                          <p className="font-bold text-[var(--text-primary)]">
+                            {match.distanceKm.toFixed(1)} km
+                          </p>
+                          <p className="text-[11px] text-[#16B8C8]">~{match.etaMinutes} min ETA</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="space-y-1 text-xs">
-                  {simExpenses.map((exp) => (
-                    <div
-                      key={exp.id}
-                      className="flex items-center justify-between border-t border-[var(--border-color)] pt-1.5"
-                    >
-                      <span className="text-[var(--text-secondary)] truncate pr-2">{exp.description}</span>
-                      <span className="font-mono font-semibold text-[var(--text-primary)] shrink-0">
-                        ₹{exp.amountInr.toLocaleString('en-IN')}
+
+                <div className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                    Hospital ER Preparation &amp; Real-Time Cost Ledger
+                  </h3>
+                  {traumaStage === 'IDLE' ? (
+                    <div className="rounded-lg border border-dashed border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-6 text-center space-y-2 text-xs text-[var(--text-secondary)]">
+                      <AmbulanceIcon className="h-6 w-6 mx-auto text-[#2563EB]" />
+                      <p className="font-semibold text-[var(--text-primary)]">
+                        Trigger a Crash Scenario to Watch Hospital Pre-Alert
+                      </p>
+                      <p>
+                        {primaryHospital?.hospital.name} receives advance patient vitals, prepares an ICU bay, and starts transparent expense logging.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {TRAUMA_STAGES.map((st, idx) => {
+                          const currentIdx = TRAUMA_STAGES.findIndex((s) => s.id === traumaStage);
+                          const done = idx <= currentIdx;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() => setTraumaStage(st.id)}
+                              className={cn(
+                                'rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                                done
+                                  ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+                              )}
+                            >
+                              {idx + 1}. {st.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                            <ReceiptIndianRupee className="h-4 w-4 text-[#16B8C8]" />
+                            Transparent Medical Expenses
+                          </span>
+                          <span className="font-mono font-bold text-[#10B981]">
+                            Total: ₹{totalExpenseInr.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                        <div className="space-y-1 text-xs">
+                          {simExpenses.map((exp) => (
+                            <div
+                              key={exp.id}
+                              className="flex items-center justify-between border-t border-[var(--border-color)] pt-1.5"
+                            >
+                              <span className="text-[var(--text-secondary)] truncate pr-2">
+                                {exp.description}
+                              </span>
+                              <span className="font-mono font-semibold text-[var(--text-primary)] shrink-0">
+                                ₹{exp.amountInr.toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="pt-2 border-t border-[var(--border-color)]">
+                          <SecondaryButton
+                            size="sm"
+                            leftIcon={<Plus className="h-3.5 w-3.5" />}
+                            onClick={handleAddPharmacyExpense}
+                          >
+                            Log Pharmacy / Medication Cost (₹850)
+                          </SecondaryButton>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'hardware' && (
+            <div className="space-y-6">
+              {/* 6-Stage FSM Diagram */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                    Multi-Stage Accident Detection FSM (Figure 3.7)
+                  </h3>
+                  {fsmState !== 'NORMAL_MONITORING' && (
+                    <span className="font-mono text-xs font-bold text-[#2563EB]">
+                      Stage Progress: {stateProgressPct}%
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {FSM_PIPELINE_STEPS.map((step) => {
+                    const active = fsmState === step.state;
+                    return (
+                      <div
+                        key={step.state}
+                        className={cn(
+                          'rounded-xl border p-3 transition-all',
+                          active
+                            ? 'border-[#2563EB] bg-blue-50/70 dark:bg-blue-950/35 ring-1 ring-[#2563EB]'
+                            : 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] opacity-75'
+                        )}
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
+                          <span>STATE {step.code}</span>
+                          {active && <span className="h-2 w-2 rounded-full bg-[#2563EB] animate-pulse" />}
+                        </div>
+                        <p className="mt-1 text-xs font-bold text-[var(--text-primary)]">{step.title}</p>
+                        <p className="mt-0.5 text-[10.5px] text-[var(--text-secondary)]">{step.rule}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Breadboard Hardware Wiring + Manual Stimulus Controls */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-4 border-t border-[var(--border-color)]">
+                <div className="space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                    Breadboard Hardware Pinout (Table 3.6)
+                  </h3>
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                      <p className="font-bold text-[var(--text-primary)]">MPU6050 IMU (0x68)</p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">GPIO 21 SDA / 22 SCL · ±8g</p>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                      <p className="font-bold text-[var(--text-primary)]">MAX30102 PPG (0x57)</p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">Shared I2C · Red/IR LEDs</p>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                      <p className="font-bold text-[var(--text-primary)]">GPIO 25 NPN Buzzer</p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">Same Sky CMI-1295-03TH + Flyback</p>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3">
+                      <p className="font-bold text-[var(--text-primary)]">GPIO 33 Cancel Switch</p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">INPUT_PULLUP (Active LOW)</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                    Custom Sensor Stimulus Controls
+                  </h3>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label htmlFor="customGSlider" className="font-semibold text-[var(--text-secondary)]">
+                        Custom Acceleration Magnitude (|A|)
+                      </label>
+                      <span className="font-mono font-bold text-[#F59E0B]">
+                        {customImpactG.toFixed(2)} g
                       </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="customGSlider"
+                        type="range"
+                        min={0.8}
+                        max={6.0}
+                        step={0.05}
+                        value={customImpactG}
+                        onChange={(e) => setCustomImpactG(parseFloat(e.target.value))}
+                        className="flex-1 accent-[#2563EB]"
+                      />
+                      <SecondaryButton size="sm" onClick={() => handleTriggerImpact(customImpactG)}>
+                        Inject |A|
+                      </SecondaryButton>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <label className="inline-flex items-center gap-2 font-semibold text-[var(--text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={fingerDetected}
+                        onChange={(e) => setFingerDetected(e.target.checked)}
+                        className="rounded accent-[#16B8C8]"
+                      />
+                      Finger on MAX30102 Sensor (IR &gt; 50,000)
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {(['NORMAL', 'TACHYCARDIA', 'CRITICAL_HYPOXIA'] as VitalsPreset[]).map(
+                        (preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setVitalsPreset(preset)}
+                            className={cn(
+                              'rounded px-2 py-0.5 text-[10.5px] font-semibold border',
+                              vitalsPreset === preset
+                                ? 'border-[#16B8C8] bg-[#16B8C8]/15 text-[#16B8C8]'
+                                : 'border-[var(--border-color)] text-[var(--text-secondary)]'
+                            )}
+                          >
+                            {preset === 'NORMAL'
+                              ? 'Normal 74/98%'
+                              : preset === 'TACHYCARDIA'
+                              ? 'Elevated 124/94%'
+                              : 'Critical 138/86%'}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'packets' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div className="lg:col-span-7 space-y-3 text-xs">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                    BLE GATT Binary Frames &amp; XOR Validation (0000FFF0)
+                  </h3>
+                  <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        0000FFF1 · 20-Byte TelemetryPacket (0xAA, 5 Hz)
+                      </span>
+                      <span className="font-mono text-[#16B8C8]">
+                        XOR: {latestTelemetryPkt?.xorChecksumHex || '--'} (
+                        {latestTelemetryPkt?.checksumValid ? 'VALID' : '--'})
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+                      {latestTelemetryPkt?.summary || 'Waiting for 5 Hz BLE notification...'}
+                    </p>
+                    <div className="font-mono text-[11px] bg-[#080F1F] text-cyan-300 rounded p-2 overflow-x-auto whitespace-nowrap">
+                      {latestTelemetryPkt ? latestTelemetryPkt.hexBytes.join(' ') : '--'}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] p-3 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-[var(--text-primary)]">
+                        0000FFF2 · 19-Byte EmergencyPacket (0xEE)
+                      </span>
+                      <span className="font-mono text-[#DC2626]">
+                        XOR: {latestEmergencyPkt?.xorChecksumHex || '--'}
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+                      {latestEmergencyPkt?.summary ||
+                        'Trigger an impact + 3s stillness or abort event to capture a 19B 0xEE packet.'}
+                    </p>
+                    <div className="font-mono text-[11px] bg-[#080F1F] text-rose-300 rounded p-2 overflow-x-auto whitespace-nowrap">
+                      {latestEmergencyPkt
+                        ? latestEmergencyPkt.hexBytes.join(' ')
+                        : 'No 0xEE emergency frame emitted yet.'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                      10-Slot Offline Ring Buffer
+                    </h3>
+                    <span className="font-mono text-xs text-[var(--text-secondary)]">
+                      {queuedOfflineCount} queued / 10
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {Array.from({ length: CSP_SIM_CONSTANTS.OFFLINE_BUFFER_CAPACITY }).map(
+                      (_, idx) => {
+                        const item = ringBuffer[idx];
+                        return (
+                          <div
+                            key={idx}
+                            className={cn(
+                              'rounded border px-2 py-1.5 text-center font-mono text-[10px]',
+                              !item
+                                ? 'border-[var(--border-color)] bg-[var(--bg-surface-secondary)] text-[var(--text-secondary)]'
+                                : item.synced
+                                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/35 text-emerald-700 dark:text-emerald-300'
+                                : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/45 text-amber-800 dark:text-amber-300 animate-pulse'
+                            )}
+                          >
+                            <div className="font-bold">#{idx}</div>
+                            <div className="truncate">{item ? `#${item.eventId}` : 'EMPTY'}</div>
+                          </div>
+                        );
+                      }
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-[var(--border-color)]">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                    COM Port Serial Monitor — 115200 baud (Figure 4.2)
+                  </h3>
+                  <SecondaryButton size="sm" onClick={() => setSerialLogs([])}>
+                    Clear Log
+                  </SecondaryButton>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-[#080F1F] p-4 font-mono text-xs space-y-1 max-h-56 overflow-y-auto">
+                  {serialLogs.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={cn(
+                        'leading-relaxed',
+                        entry.tag === 'ALERT' || entry.tag === 'DISPATCH'
+                          ? 'text-rose-400'
+                          : entry.tag === 'COUNTDOWN' || entry.tag === 'OFFLINE'
+                          ? 'text-amber-300'
+                          : entry.tag === 'BUTTON' || entry.tag === 'DETECTION'
+                          ? 'text-cyan-300'
+                          : 'text-emerald-400'
+                      )}
+                    >
+                      <span className="text-slate-500 mr-2">[{entry.timestamp}]</span>
+                      <span>{entry.line}</span>
                     </div>
                   ))}
                 </div>
               </div>
             </div>
           )}
-        </section>
-      </div>
-
-      {/* Figure 4.2: 115200 Baud Serial Monitor Output */}
-      <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-[#10B981]" />
-            COM Port Serial Monitor — ESP32_Triage_Firmware.ino (115200 baud, Figure 4.2)
-          </h2>
-          <SecondaryButton size="sm" onClick={() => setSerialLogs([])}>
-            Clear Monitor
-          </SecondaryButton>
-        </div>
-
-        <div className="rounded-lg border border-slate-800 bg-[#080F1F] p-4 font-mono text-xs space-y-1 max-h-60 overflow-y-auto">
-          {serialLogs.map((entry) => (
-            <div
-              key={entry.id}
-              className={cn(
-                'leading-relaxed',
-                entry.tag === 'ALERT' || entry.tag === 'DISPATCH'
-                  ? 'text-rose-400'
-                  : entry.tag === 'COUNTDOWN' || entry.tag === 'OFFLINE'
-                  ? 'text-amber-300'
-                  : entry.tag === 'BUTTON' || entry.tag === 'DETECTION'
-                  ? 'text-cyan-300'
-                  : 'text-emerald-400'
-              )}
-            >
-              <span className="text-slate-500 mr-2">[{entry.timestamp}]</span>
-              <span>{entry.line}</span>
-            </div>
-          ))}
         </div>
       </section>
     </div>

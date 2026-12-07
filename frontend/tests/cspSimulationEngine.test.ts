@@ -7,6 +7,7 @@ import {
   buildTelemetryPacket20B,
   computeXorChecksum,
   getBuzzerCadenceMs,
+  getPlainEnglishStatus,
   rankHospitalsForSite,
   runDeterministicBenchSuite,
 } from '../src/simulation/cspSimulationEngine.ts';
@@ -83,4 +84,24 @@ test('Section 4.4 deterministic bench suite passes 30 drop tests and 20 bump tri
   assert.equal(report.bumpTrialsRun, 20);
   assert.equal(report.bumpFalseAlarms, 0);
   assert.ok(report.avgCloudSyncMs < 1200);
+});
+
+test('Plain-English simulation status descriptions cover offline and dispatch states clearly', () => {
+  const offline = getPlainEnglishStatus('EMERGENCY_ALERT', {
+    peakAccelG: 3.85,
+    countdownSec: 0,
+    progressPct: 100,
+    isOffline: true,
+    hospitalName: 'AIIMS Mangalagiri',
+  });
+  assert.ok(offline.headline.includes('Offline Ring Buffer'));
+
+  const online = getPlainEnglishStatus('EMERGENCY_ALERT', {
+    peakAccelG: 3.85,
+    countdownSec: 0,
+    progressPct: 100,
+    isOffline: false,
+    hospitalName: 'AIIMS Mangalagiri',
+  });
+  assert.ok(online.headline.includes('AIIMS Mangalagiri'));
 });

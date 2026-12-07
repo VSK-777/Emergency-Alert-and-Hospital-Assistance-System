@@ -62,17 +62,25 @@ void main() {
       notifier.stepSimulation(50);
       expect(notifier.state.fsmState, SimFsmState.impactCandidate);
 
-      // Enter IMMOBILITY_CHECK
-      for (int i = 0; i < 10; i++) {
-        notifier.stepSimulation(50);
-      }
-      // Post-impact motion should trigger automatic abort back to normalMonitoring
-      for (int i = 0; i < 10; i++) {
+      // Advance 400ms to enter IMMOBILITY_CHECK + 450ms for motion injection + motion steps
+      for (int i = 0; i < 25; i++) {
         notifier.stepSimulation(50);
       }
       expect(notifier.state.fsmState, SimFsmState.normalMonitoring);
       expect(notifier.state.abortedCount, 1);
       expect(notifier.state.dispatchedCount, 0);
+    });
+
+    test('pharmacy expense helper and plain-English status copy work cleanly', () {
+      final notifier = SimulationNotifier(autoStartLoop: false);
+      addTearDown(notifier.dispose);
+
+      expect(
+        notifier.state.plainStatus().headline,
+        contains('Monitoring Normally'),
+      );
+      notifier.addPharmacyExpense();
+      expect(notifier.state.totalExpenseInr, 850);
     });
 
     test('GPIO 33 / BLE CANCEL immediately stops countdown and resets after 3s', () {
@@ -189,8 +197,27 @@ void main() {
       await tester.pump();
 
       expect(find.text('CSP Prototype Simulation'), findsOneWidget);
-      expect(find.text('Drop 3.85g + 3s Rest'), findsOneWidget);
-      expect(find.text('Run 30+20 Lab Suite'), findsOneWidget);
+      expect(find.text('Crash 3.85g + 3s Rest'), findsOneWidget);
+      expect(find.text('50-Trial Lab Suite'), findsOneWidget);
+      expect(find.text('Hospital & Care'), findsOneWidget);
+      expect(find.text('Sensors & FSM'), findsOneWidget);
+      expect(find.text('Packets & Logs'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('50-Trial Lab Suite'));
+      await tester.tap(find.text('50-Trial Lab Suite'));
+      await tester.pump();
+      expect(find.text('Section 4.4 Lab Benchmark Passed'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Sensors & FSM'));
+      await tester.tap(find.text('Sensors & FSM'));
+      await tester.pump();
+      expect(find.text('6-Stage Accident Detection FSM (Fig. 3.7)'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Packets & Logs'));
+      await tester.tap(find.text('Packets & Logs'));
+      await tester.pump();
+      expect(find.text('115200 Baud Serial Monitor (Fig. 4.2)'), findsOneWidget);
+
       expect(tester.takeException(), isNull);
     });
   });

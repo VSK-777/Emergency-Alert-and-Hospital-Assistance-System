@@ -337,6 +337,63 @@ class SimulationState {
   int get totalExpenseInr =>
       expenses.fold<int>(0, (sum, item) => sum + item.amountInr);
 
+  ({String headline, String detail}) plainStatus({String? hospitalName}) {
+    final isOffline = linkMode == SimNetworkLinkMode.deadZoneOffline;
+    switch (fsmState) {
+      case SimFsmState.impactCandidate:
+        return (
+          headline:
+              'Impact Spike Detected (${peakAccelG.toStringAsFixed(2)}g ≥ 3.20g)',
+          detail:
+              'Capturing 400 ms peak acceleration before checking if the rider is motionless.',
+        );
+      case SimFsmState.immobilityCheck:
+        return (
+          headline:
+              'Checking 3.0s Post-Impact Stillness ($stateProgressPct%)',
+          detail:
+              'If no movement (> 0.875g delta) occurs for 3s, the 15s warning buzzer starts.',
+        );
+      case SimFsmState.countdown:
+        return (
+          headline: 'Warning Buzzer Active — ${countdownSec}s to Cancel',
+          detail:
+              'Press GPIO 33 or tap Cancel Alert before the nearest hospital is notified.',
+        );
+      case SimFsmState.emergencyAlert:
+        if (isOffline) {
+          return (
+            headline: 'Rural Dead Zone — Queued in 10-Slot Ring Buffer',
+            detail:
+                '19B 0xEE packet saved locally on ESP32 and will auto-sync when signal returns.',
+          );
+        }
+        return (
+          headline:
+              'Hospital Pre-Alert Sent to ${hospitalName ?? 'Nearest Hospital'}',
+          detail:
+              '19B 0xEE packet, GPS coordinates, and vitals delivered for trauma bay readiness.',
+        );
+      case SimFsmState.cancelled:
+        return (
+          headline: 'False Alarm Safely Cancelled',
+          detail:
+              'GPIO 25 buzzer muted immediately and 0xEE cancel event sent. Resetting in 3s.',
+        );
+      case SimFsmState.physiologicalAssessment:
+        return (
+          headline: 'Assessing Heart Rate & SpO2 Vitals',
+          detail: 'Evaluating MAX30102 optical PPG trends prior to dispatch.',
+        );
+      case SimFsmState.normalMonitoring:
+        return (
+          headline: 'Monitoring Normally — Safe Baseline (~1.0g)',
+          detail:
+              'Routine road bumps (1.1g–1.8g) stay under 3.20g and never trigger false alerts.',
+        );
+    }
+  }
+
   SimulationState copyWith({
     SimFsmState? fsmState,
     int? speedMultiplier,
@@ -416,6 +473,7 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
   int _buzzerToggleAccMs = 0;
   int _bleEmitAccMs = 0;
   double? _injectedSpikeG;
+  bool _pendingMotionAbort = false;
   int _injectedMotionWaves = 0;
   double _maxImmobilityDelta = 0.0;
   int? _autoAbortAfterMs;
@@ -575,7 +633,28 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
                 : e.copyWith(synced: true, syncLatencyMs: 640),
           )
           .toList();
-      state = state.copyWith(ringBuffer: flushed);
+      state = state.copyWith(
+        ringBuffer: flushed,
+        traumaPrepStage: state.traumaPrepStage == SimTraumaPrepStage.idle
+            ? SimTraumaPrepStage.preAlerted
+            : state.traumaPrepStage,
+        expenses: state.expenses.isNotEmpty
+            ? state.expenses
+            : const [
+                SimExpenseItem(
+                  description: 'ALS Ambulance Dispatch',
+                  amountInr: 1200,
+                ),
+                SimExpenseItem(
+                  description: 'Trauma Bay & O2 Stabilization',
+                  amountInr: 3500,
+                ),
+                SimExpenseItem(
+                  description: 'Emergency SpO2 / ECG Panel',
+                  amountInr: 1450,
+                ),
+              ],
+      );
       _appendLog(
         '[OFFLINE] Connection restored. Flushed $pendingCount buffered 0xEE event(s).',
       );
@@ -604,6 +683,7 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
 
   void resetRig() {
     _injectedSpikeG = null;
+    _pendingMotionAbort = false;
     _injectedMotionWaves = 0;
     _autoAbortAfterMs = null;
     _stateElapsedMs = 0;
@@ -625,6 +705,7 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
     if (state.fsmState != SimFsmState.normalMonitoring) {
       _transitionTo(SimFsmState.normalMonitoring);
     }
+    _pendingMotionAbort = false;
     _injectedMotionWaves = 0;
     _injectedSpikeG = peakG;
     _autoAbortAfterMs = autoAbortAfterMs;
@@ -639,8 +720,26 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
   }
 
   void triggerImpactWithMotionAbort() {
-    triggerImpact(3.62);
-    _injectedMotionWaves = 28; // stays ready once state enters IMMOBILITY_CHECK
+    if (state.fsmState != SimFsmState.normalMonitoring) {
+      _transitionTo(SimFsmState.normalMonitoring);
+    }
+    _injectedMotionWaves = 0;
+    _autoAbortAfterMs = null;
+    _pendingMotionAbort = true;
+    _injectedSpikeG = 3.62;
+    state = state.copyWith(traumaPrepStage: SimTraumaPrepStage.idle);
+  }
+
+  void addPharmacyExpense() {
+    state = state.copyWith(
+      expenses: [
+        ...state.expenses,
+        const SimExpenseItem(
+          description: 'Emergency Trauma Pharmacy & IV Analgesics',
+          amountInr: 850,
+        ),
+      ],
+    );
   }
 
   void injectMotionNow() {
@@ -697,6 +796,13 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
     _sampleTick += 1;
     _stateElapsedMs += dtMs;
 
+    if (_pendingMotionAbort &&
+        state.fsmState == SimFsmState.immobilityCheck &&
+        _stateElapsedMs >= 450) {
+      _pendingMotionAbort = false;
+      _injectedMotionWaves = 10;
+    }
+
     double ax;
     double ay;
     double az;
@@ -709,9 +815,7 @@ class SimulationNotifier extends StateNotifier<SimulationState> {
       ay = peak * 0.54;
       az = peak * 0.57;
       amag = peak;
-    } else if (_injectedMotionWaves > 0 &&
-        state.fsmState == SimFsmState.immobilityCheck &&
-        _stateElapsedMs >= 200) {
+    } else if (_injectedMotionWaves > 0) {
       _injectedMotionWaves--;
       final wave = 2.15 + 0.35 * math.sin(_sampleTick * 0.9);
       ax = wave * 0.60;

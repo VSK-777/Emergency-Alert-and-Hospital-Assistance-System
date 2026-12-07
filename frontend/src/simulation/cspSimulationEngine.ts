@@ -193,6 +193,66 @@ export interface SimulatedExpenseEntry {
   timestamp: string;
 }
 
+export function getPlainEnglishStatus(
+  state: AccidentFsmState,
+  opts: {
+    peakAccelG: number;
+    countdownSec: number;
+    progressPct: number;
+    isOffline: boolean;
+    hospitalName?: string;
+  }
+): { headline: string; detail: string } {
+  switch (state) {
+    case 'IMPACT_CANDIDATE':
+      return {
+        headline: `Impact Spike Detected (${opts.peakAccelG.toFixed(2)}g ≥ 3.20g)`,
+        detail: 'Capturing 400 ms peak acceleration before verifying whether the person is motionless.',
+      };
+    case 'IMMOBILITY_CHECK':
+      return {
+        headline: `Checking 3.0s Post-Impact Stillness (${opts.progressPct}%)`,
+        detail:
+          'If no movement (> 0.875g delta) occurs for 3 seconds, the 15s warning buzzer will start. Any movement auto-cancels.',
+      };
+    case 'COUNTDOWN':
+      return {
+        headline: `Warning Buzzer Active — ${opts.countdownSec}s to Cancel`,
+        detail:
+          'A conscious rider can press the GPIO 33 cancel switch or tap Cancel Alert before the hospital is notified.',
+      };
+    case 'EMERGENCY_ALERT':
+      return opts.isOffline
+        ? {
+            headline: 'Rural Dead Zone — Saved in 10-Slot Offline Ring Buffer',
+            detail:
+              '19-byte EmergencyPacket (0xEE) is queued safely on the ESP32 and will auto-sync as soon as signal returns.',
+          }
+        : {
+            headline: `Hospital Pre-Alert Dispatched to ${opts.hospitalName || 'Nearest Hospital'}`,
+            detail:
+              '19-byte EmergencyPacket (0xEE), GPS location, and live vitals delivered via BLE/Cloud for trauma bay preparation.',
+          };
+    case 'CANCELLED':
+      return {
+        headline: 'False Alarm Safely Cancelled',
+        detail: 'GPIO 25 buzzer muted immediately and 0xEE cancel packet sent. Resetting monitor in 3 seconds.',
+      };
+    case 'PHYSIOLOGICAL_ASSESSMENT':
+      return {
+        headline: 'Assessing Heart Rate & SpO2 Vitals',
+        detail: 'Evaluating MAX30102 optical PPG trends before finalizing dispatch.',
+      };
+    case 'NORMAL_MONITORING':
+    default:
+      return {
+        headline: 'Monitoring Normally — Safe Baseline (~1.0g)',
+        detail:
+          'Routine road bumps (1.1g–1.8g) stay below the 3.20g crash threshold and never trigger false emergency alerts.',
+      };
+  }
+}
+
 export type TraumaPrepStage =
   | 'IDLE'
   | 'PRE_ALERTED'
