@@ -233,13 +233,13 @@ export const PatientsPage: React.FC = () => {
       (p.medicalConditions && p.medicalConditions.toLowerCase().includes(q))
   );
 
-  // CITIZEN VIEW
+  // CITIZEN / PATIENT UNIFIED VIEW
   if (isCitizen) {
     return (
       <div className="space-y-6">
         <PageHeader
           title="My Digital Medical ID & Emergency Health Dossier"
-          description="Verified emergency medical parameters, allergies, emergency contacts, documents, and care invoices."
+          description="Unified Citizen / Patient medical profile, allergies, emergency contacts, documents, and care invoices."
           icon={<Heart className="h-5 w-5 text-[#DC2626]" />}
           actions={
             <>
@@ -626,8 +626,8 @@ export const PatientsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Patient Clinical Registry & Care Dossiers"
-        description="Registered citizens, verified blood groups, chronic medical notes, and emergency billing history."
+        title="Citizen / Patient Care Registry & Dossiers"
+        description="Registered citizens and patients, verified blood groups, chronic medical notes, and emergency billing history."
         icon={<Users className="h-5 w-5 text-[#2563EB]" />}
       />
 
@@ -635,11 +635,11 @@ export const PatientsPage: React.FC = () => {
         <SearchInput
           value={searchQuery}
           onChange={setSearchQuery}
-          placeholder="Search by patient name, email, blood group, or condition..."
+          placeholder="Search by citizen/patient name, email, blood group, or condition..."
           className="flex-1 max-w-md"
         />
         <span className="text-xs font-medium text-[var(--text-secondary)]">
-          Showing {filteredPatients.length} registered patients
+          Showing {filteredPatients.length} registered citizens / patients
         </span>
       </div>
 

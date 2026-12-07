@@ -55,6 +55,9 @@
 |---|---|---|---|
 | `VITE_API_BASE_URL` | **Yes** (Prod) | `https://<your-render-app>.onrender.com` | Full HTTPS URL of your deployed Render backend. |
 | `VITE_MAP_TILE_URL` | No | `https://tile.openstreetmap.org/{z}/{x}/{y}.png` | OpenStreetMap tile server URL (optional, defaults automatically). |
+| `VITE_PORTAL` | No | `unified` | Portal build/deploy isolation mode: `unified` (login-type gated all-in-one), `citizen` (Citizen / Patient + Responder Mode), `hospital` (Hospital Staff), or `admin` (System Admin). |
+
+To deploy the three portals as separate websites on Vercel/static hosting, configure three projects pointing to `frontend/` with `VITE_PORTAL=citizen` (`npm run build:citizen`, output `dist-citizen`), `VITE_PORTAL=hospital` (`npm run build:hospital`, output `dist-hospital`), and `VITE_PORTAL=admin` (`npm run build:admin`, output `dist-admin`), or keep a single `unified` Vercel site where Login Type tabs enforce portal isolation per session.
 
 ---
 

@@ -22,6 +22,12 @@ import { useEmergencyStore } from '../../store/emergencyStore';
 import { BrandIcon } from './BrandIcon';
 import { StatusBadge } from './Badge';
 import { ResponsiveDrawer } from '../ui/ResponsiveDrawer';
+import {
+  PORTAL_DEFINITIONS,
+  getActiveBuildPortal,
+  getHomePathForRole,
+  getPortalForRole,
+} from '../../config/rbac';
 import type { UserRole } from '../../types';
 import { cn } from '../../utils/cn';
 
@@ -54,23 +60,33 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
   const [collapsed, setCollapsed] = useState(false);
 
   const role: UserRole = user?.role || 'CITIZEN';
+  const buildPortal = getActiveBuildPortal();
+  const activePortalDef =
+    PORTAL_DEFINITIONS[buildPortal === 'unified' ? getPortalForRole(role) : buildPortal];
+  const homePath = getHomePathForRole(role, buildPortal);
+
   const isHospitalStaff = role === 'HOSPITAL_STAFF';
   const isResponder = role === 'RESPONDER';
   const isCitizen = role === 'CITIZEN';
 
   const navItems: NavItem[] = [
     {
-      to: '/',
+      to: homePath,
       label: isHospitalStaff
         ? 'Hospital Command'
-        : isResponder
-        ? 'Responder Mission'
-        : isCitizen
-        ? 'Emergency Services'
+        : isCitizen || isResponder
+        ? 'Citizen / Patient Portal'
         : 'Command Overview',
-      icon: isCitizen ? HeartPulse : LayoutDashboard,
+      icon: isCitizen || isResponder ? HeartPulse : LayoutDashboard,
       group: 'operations',
       roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
+    },
+    {
+      to: '/responder',
+      label: 'Field Responder Mode',
+      icon: HeartHandshake,
+      group: 'operations',
+      roles: ['RESPONDER'],
     },
     {
       to: '/emergencies',
@@ -92,7 +108,7 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
       label: 'Ambulance Fleet',
       icon: Ambulance,
       group: 'network',
-      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER'],
+      roles: ['ADMIN', 'HOSPITAL_STAFF'],
     },
     {
       to: '/responders',
@@ -103,7 +119,7 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
     },
     {
       to: '/patients',
-      label: isCitizen ? 'My Medical ID' : 'Patients Directory',
+      label: isCitizen ? 'My Medical ID' : 'Citizen / Patient Registry',
       icon: Users,
       group: 'network',
       roles: ['ADMIN', 'HOSPITAL_STAFF', 'CITIZEN'],
@@ -124,10 +140,17 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
     },
     {
       to: '/ai-triage',
-      label: isCitizen ? 'AI First-Aid Guide' : 'AI Clinical Triage',
+      label: isCitizen || isResponder ? 'AI First-Aid Guide' : 'AI Clinical Triage',
       icon: Sparkles,
       group: 'network',
       roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
+    },
+    {
+      to: '/admin/governance',
+      label: 'RBAC & Governance',
+      icon: ShieldCheck,
+      group: 'system',
+      roles: ['ADMIN'],
     },
     {
       to: '/audit-logs',
@@ -209,8 +232,8 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
           {isExpanded && user && (
             <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-3 py-2 flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Portal Mode
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#2563EB] dark:text-[#38BDF8] truncate">
+                  {activePortalDef.badgeText}
                 </p>
                 <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
                   {user.fullName}
@@ -243,7 +266,12 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
                         <NavLink
                           key={item.to}
                           to={item.to}
-                          end={item.to === '/'}
+                          end={
+                            item.to === '/' ||
+                            item.to === '/citizen' ||
+                            item.to === '/hospital' ||
+                            item.to === '/admin'
+                          }
                           onClick={isMobileDrawer ? onCloseMobile : undefined}
                           title={!isExpanded ? item.label : undefined}
                           className={({ isActive }) =>

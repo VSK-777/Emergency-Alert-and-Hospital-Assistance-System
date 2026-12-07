@@ -11,6 +11,7 @@ import net.vvit.csp.emergency.repository.AuditLogRepository;
 import net.vvit.csp.emergency.repository.HospitalRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -35,6 +36,7 @@ public class AmbulanceController {
     }
 
     @GetMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'HOSPITAL_STAFF', 'RESPONDER')")
     @Operation(summary = "List all ambulances with optional hospitalId or status filter")
     public ResponseEntity<List<Ambulance>> getAmbulances(
             @RequestParam(required = false) Long hospitalId,
@@ -50,6 +52,7 @@ public class AmbulanceController {
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN', 'HOSPITAL_STAFF', 'RESPONDER')")
     @Operation(summary = "Get ambulance details by ID")
     public ResponseEntity<Ambulance> getAmbulanceById(@PathVariable Long id) {
         Ambulance ambulance = ambulanceRepository.findById(id)
@@ -58,6 +61,7 @@ public class AmbulanceController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'HOSPITAL_STAFF')")
     @Operation(summary = "Register new ambulance in fleet")
     public ResponseEntity<Ambulance> createAmbulance(@RequestBody Map<String, Object> payload) {
         Ambulance amb = new Ambulance();
@@ -86,6 +90,7 @@ public class AmbulanceController {
     }
 
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('ADMIN', 'HOSPITAL_STAFF', 'RESPONDER')")
     @Operation(summary = "Update ambulance status and assigned incident ID")
     public ResponseEntity<Ambulance> updateStatus(
             @PathVariable Long id,
@@ -111,6 +116,7 @@ public class AmbulanceController {
     }
 
     @PatchMapping("/{id}/location")
+    @PreAuthorize("hasAnyRole('ADMIN', 'HOSPITAL_STAFF', 'RESPONDER')")
     @Operation(summary = "Update ambulance live GPS coordinates")
     public ResponseEntity<Ambulance> updateLocation(
             @PathVariable Long id,

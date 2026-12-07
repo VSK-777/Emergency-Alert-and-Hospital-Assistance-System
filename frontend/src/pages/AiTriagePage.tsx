@@ -26,7 +26,7 @@ import {
 
 export const AiTriagePage: React.FC = () => {
   const { user } = useAuthStore();
-  const isCitizen = user?.role === 'CITIZEN';
+  const isCitizen = user?.role === 'CITIZEN' || user?.role === 'RESPONDER';
 
   const [symptoms, setSymptoms] = useState('');
   const [emergencyType, setEmergencyType] = useState('FALL_IMPACT');
@@ -109,7 +109,7 @@ ${result.hospitalPrepRecommendations.map((p) => `[ ] ${p}`).join('\n')}
           tone="warning"
           badgeText="SAFETY NOTICE"
           title="Always prioritize emergency dispatch for life-threatening symptoms"
-          description="If a person is unconscious, bleeding heavily, or unable to breathe, trigger the Emergency SOS button on your Citizen Portal or dial 108 immediately."
+          description="If a person is unconscious, bleeding heavily, or unable to breathe, trigger the Emergency SOS button on your Citizen / Patient Portal or dial 108 immediately."
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

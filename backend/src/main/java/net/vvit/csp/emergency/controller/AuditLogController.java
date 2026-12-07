@@ -8,6 +8,7 @@ import net.vvit.csp.emergency.repository.AuditLogRepository;
 import net.vvit.csp.emergency.service.AuthService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -27,6 +28,7 @@ public class AuditLogController {
     }
 
     @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Get list of all audit trail events")
     public ResponseEntity<List<AuditLog>> getAuditLogs(@RequestParam(required = false) String incidentId) {
         if (incidentId != null && !incidentId.isBlank()) {

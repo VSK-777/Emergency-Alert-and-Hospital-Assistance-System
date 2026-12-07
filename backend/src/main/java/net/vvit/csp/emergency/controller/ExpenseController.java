@@ -15,6 +15,7 @@ import net.vvit.csp.emergency.service.ExpenseService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -72,6 +73,7 @@ public class ExpenseController {
     }
 
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('ADMIN', 'HOSPITAL_STAFF')")
     @Operation(summary = "Update expense status (PENDING, VERIFIED, PAID)")
     public ResponseEntity<ExpenseDto> updateStatus(
             @PathVariable Long id,

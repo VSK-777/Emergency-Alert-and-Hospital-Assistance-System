@@ -4,9 +4,12 @@ import {
   Activity,
   AlertCircle,
   ArrowRight,
+  Building2,
+  CheckCircle2,
   Cpu,
   Eye,
   EyeOff,
+  HeartPulse,
   Lock,
   Mail,
   MapPin,
@@ -22,12 +25,33 @@ import { useThemeStore } from '../store/themeStore';
 import { BrandIcon } from '../components/common/BrandIcon';
 import { Modal } from '../components/common/Modal';
 import { FormField, FormInput, FormSelect, PrimaryButton, SecondaryButton } from '../components/ui';
+import {
+  PORTAL_DEFINITIONS,
+  canAccessPortal,
+  getActiveBuildPortal,
+  getHomePathForRole,
+  getPortalForRole,
+  type PortalKey,
+} from '../config/rbac';
+import { cn } from '../utils/cn';
 import type { UserRole } from '../types';
+
+const LOGIN_PORTAL_TABS: Array<{ key: PortalKey; label: string; icon: React.ReactNode }> = [
+  { key: 'citizen', label: 'Citizen / Patient', icon: <HeartPulse className="h-3.5 w-3.5" /> },
+  { key: 'hospital', label: 'Hospital Staff', icon: <Building2 className="h-3.5 w-3.5" /> },
+  { key: 'admin', label: 'System Admin', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
+];
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const { login, register, isLoading } = useAuthStore();
+  const { login, register, logout, isLoading } = useAuthStore();
   const { theme, toggleTheme } = useThemeStore();
+  const buildPortal = getActiveBuildPortal();
+  const [selectedPortal, setSelectedPortal] = useState<PortalKey>(
+    buildPortal === 'unified' ? 'citizen' : buildPortal
+  );
+  const effectivePortal: PortalKey = buildPortal === 'unified' ? selectedPortal : buildPortal;
+  const portalSpec = PORTAL_DEFINITIONS[effectivePortal];
 
   // Sign-In Form State
   const [email, setEmail] = useState('');
@@ -48,21 +72,7 @@ export const LoginPage: React.FC = () => {
   const [regError, setRegError] = useState<string | null>(null);
 
   const redirectByRole = (role?: UserRole) => {
-    switch (role) {
-      case 'HOSPITAL_STAFF':
-        navigate('/hospital', { replace: true });
-        break;
-      case 'RESPONDER':
-        navigate('/responder', { replace: true });
-        break;
-      case 'CITIZEN':
-        navigate('/citizen', { replace: true });
-        break;
-      case 'ADMIN':
-      default:
-        navigate('/', { replace: true });
-        break;
-    }
+    navigate(getHomePathForRole(role, buildPortal), { replace: true });
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -75,6 +85,14 @@ export const LoginPage: React.FC = () => {
     try {
       await login(email, password);
       const currentUser = useAuthStore.getState().user;
+      if (!canAccessPortal(currentUser?.role, effectivePortal)) {
+        const expectedPortal = PORTAL_DEFINITIONS[getPortalForRole(currentUser?.role)];
+        logout();
+        setLoginError(
+          `Access denied for ${portalSpec.shortLabel} sign-in: your account (${currentUser?.role}) belongs to the ${expectedPortal.shortLabel} portal.`
+        );
+        return;
+      }
       redirectByRole(currentUser?.role);
     } catch (err: any) {
       setLoginError(err.message || 'Authentication failed. Check your credentials.');
@@ -144,7 +162,7 @@ export const LoginPage: React.FC = () => {
         <div className="relative z-10 max-w-xl space-y-6 my-auto py-8">
           <div className="inline-flex items-center gap-2 rounded-md border border-cyan-400/30 bg-cyan-500/10 px-3 py-1 text-xs font-semibold text-cyan-200">
             <Activity className="h-3.5 w-3.5 text-[#16B8C8]" />
-            Real-Time Emergency Response Ecosystem
+            {buildPortal === 'unified' ? 'Role-Segregated Emergency Portals' : portalSpec.badgeText}
           </div>
 
           <div className="space-y-3">
@@ -223,18 +241,70 @@ export const LoginPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="mx-auto w-full max-w-md mt-6 mb-auto lg:my-auto py-4 lg:py-8 space-y-6">
+        <div className="mx-auto w-full max-w-md mt-6 mb-auto lg:my-auto py-4 lg:py-8 space-y-5">
           <div className="space-y-1.5">
+            <span className="inline-flex items-center rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#38BDF8]">
+              {portalSpec.badgeText}
+            </span>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-              Sign in to your portal
+              {portalSpec.title}
             </h2>
             <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed">
-              Access your Emergency Services dashboard, Hospital intake console, Responder alerts,
-              or Command Center.
+              {portalSpec.subtitle}
             </p>
           </div>
 
+          {buildPortal === 'unified' && (
+            <div
+              role="tablist"
+              aria-label="Select portal login type"
+              className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-1"
+            >
+              {LOGIN_PORTAL_TABS.map((tab) => {
+                const isSelected = effectivePortal === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    role="tab"
+                    aria-selected={isSelected}
+                    type="button"
+                    onClick={() => {
+                      setSelectedPortal(tab.key);
+                      setLoginError(null);
+                    }}
+                    className={cn(
+                      'flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-[11px] font-semibold transition-colors cursor-pointer',
+                      isSelected
+                        ? 'bg-[#2563EB] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-secondary)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    {tab.icon}
+                    <span className="truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs space-y-5">
+            <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)]/50 p-3 space-y-1.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Authorized Scope ({portalSpec.allowedRoles.join(' / ')})
+              </p>
+              <ul className="space-y-1">
+                {portalSpec.allowsCapabilities.slice(0, 2).map((cap) => (
+                  <li
+                    key={cap}
+                    className="flex items-start gap-1.5 text-[11px] text-[var(--text-secondary)]"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#10B981] mt-0.5" />
+                    <span>{cap}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
             {loginError && (
               <div
                 role="alert"
@@ -253,7 +323,13 @@ export const LoginPage: React.FC = () => {
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@hospital.org"
+                  placeholder={
+                    effectivePortal === 'hospital'
+                      ? 'doctor@hospital.org'
+                      : effectivePortal === 'admin'
+                        ? 'admin@vitalguard.org'
+                        : 'citizen@vvit.net'
+                  }
                   leftIcon={<Mail className="h-4 w-4" />}
                   required
                 />
@@ -297,20 +373,29 @@ export const LoginPage: React.FC = () => {
               </PrimaryButton>
             </form>
 
-            <div className="pt-4 border-t border-[var(--border-color)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs">
-              <span className="text-[var(--text-secondary)]">New citizen or volunteer responder?</span>
-              <SecondaryButton
-                size="sm"
-                tone="blue"
-                leftIcon={<UserPlus className="h-3.5 w-3.5" />}
-                onClick={() => {
-                  setRegError(null);
-                  setIsRegisterOpen(true);
-                }}
-              >
-                Register Emergency Profile
-              </SecondaryButton>
-            </div>
+            {portalSpec.canSelfRegister ? (
+              <div className="pt-4 border-t border-[var(--border-color)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs">
+                <span className="text-[var(--text-secondary)]">
+                  New Citizen / Patient or volunteer responder?
+                </span>
+                <SecondaryButton
+                  size="sm"
+                  tone="blue"
+                  leftIcon={<UserPlus className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    setRegError(null);
+                    setIsRegisterOpen(true);
+                  }}
+                >
+                  Register Emergency Profile
+                </SecondaryButton>
+              </div>
+            ) : (
+              <div className="pt-4 border-t border-[var(--border-color)] text-[11px] text-[var(--text-secondary)]">
+                {portalSpec.shortLabel} accounts are provisioned exclusively by System
+                Administrators and cannot be self-registered.
+              </div>
+            )}
           </div>
 
           <p className="text-[11px] text-center text-[var(--text-secondary)] lg:hidden">

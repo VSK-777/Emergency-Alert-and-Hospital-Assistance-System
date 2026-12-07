@@ -1,23 +1,67 @@
-import React, { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Analytics } from '@vercel/analytics/react';
 import { useAuthStore } from './store/authStore';
 import { MainLayout } from './layouts/MainLayout';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { HospitalDashboardPage } from './pages/HospitalDashboardPage';
-import { ResponderDashboardPage } from './pages/ResponderDashboardPage';
-import { CitizenDashboardPage } from './pages/CitizenDashboardPage';
-import { LiveEmergenciesPage } from './pages/LiveEmergenciesPage';
-import { HospitalsPage } from './pages/HospitalsPage';
-import { AmbulancesPage } from './pages/AmbulancesPage';
-import { RespondersPage } from './pages/RespondersPage';
-import { PatientsPage } from './pages/PatientsPage';
-import { DevicesPage } from './pages/DevicesPage';
-import { AiTriagePage } from './pages/AiTriagePage';
-import { AuditLogsPage } from './pages/AuditLogsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { SimulationPage } from './pages/SimulationPage';
+import { RoleProtectedRoute } from './components/common/RoleGuard';
+import { LoadingState } from './components/ui';
+import { getActiveBuildPortal, getHomePathForRole } from './config/rbac';
+
+const CitizenPortalRoutes = lazy(() =>
+  import('./portals/citizen/CitizenPortalRoutes').then((m) => ({ default: m.CitizenPortalRoutes }))
+);
+const HospitalPortalRoutes = lazy(() =>
+  import('./portals/hospital/HospitalPortalRoutes').then((m) => ({
+    default: m.HospitalPortalRoutes,
+  }))
+);
+const AdminPortalRoutes = lazy(() =>
+  import('./portals/admin/AdminPortalRoutes').then((m) => ({ default: m.AdminPortalRoutes }))
+);
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const AdminGovernancePage = lazy(() =>
+  import('./pages/AdminGovernancePage').then((m) => ({ default: m.AdminGovernancePage }))
+);
+const HospitalDashboardPage = lazy(() =>
+  import('./pages/HospitalDashboardPage').then((m) => ({ default: m.HospitalDashboardPage }))
+);
+const CitizenDashboardPage = lazy(() =>
+  import('./pages/CitizenDashboardPage').then((m) => ({ default: m.CitizenDashboardPage }))
+);
+const LiveEmergenciesPage = lazy(() =>
+  import('./pages/LiveEmergenciesPage').then((m) => ({ default: m.LiveEmergenciesPage }))
+);
+const HospitalsPage = lazy(() =>
+  import('./pages/HospitalsPage').then((m) => ({ default: m.HospitalsPage }))
+);
+const AmbulancesPage = lazy(() =>
+  import('./pages/AmbulancesPage').then((m) => ({ default: m.AmbulancesPage }))
+);
+const RespondersPage = lazy(() =>
+  import('./pages/RespondersPage').then((m) => ({ default: m.RespondersPage }))
+);
+const PatientsPage = lazy(() =>
+  import('./pages/PatientsPage').then((m) => ({ default: m.PatientsPage }))
+);
+const DevicesPage = lazy(() =>
+  import('./pages/DevicesPage').then((m) => ({ default: m.DevicesPage }))
+);
+const AiTriagePage = lazy(() =>
+  import('./pages/AiTriagePage').then((m) => ({ default: m.AiTriagePage }))
+);
+const AuditLogsPage = lazy(() =>
+  import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const SimulationPage = lazy(() =>
+  import('./pages/SimulationPage').then((m) => ({ default: m.SimulationPage }))
+);
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuthStore();
@@ -27,25 +71,151 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   return <>{children}</>;
 };
 
-// Dynamically routes to the correct dashboard based on backend-authenticated user role
-const DashboardRouter: React.FC = () => {
+const RoleHomeRedirect: React.FC = () => {
   const { user } = useAuthStore();
-  if (!user) return <DashboardPage />;
-  switch (user.role) {
-    case 'HOSPITAL_STAFF':
-      return <HospitalDashboardPage />;
-    case 'RESPONDER':
-      return <ResponderDashboardPage />;
-    case 'CITIZEN':
-      return <CitizenDashboardPage />;
-    case 'ADMIN':
-    default:
-      return <DashboardPage />;
-  }
+  const buildPortal = getActiveBuildPortal();
+  return <Navigate to={getHomePathForRole(user?.role, buildPortal)} replace />;
 };
+
+const UnifiedPortalRoutes: React.FC = () => (
+  <Suspense fallback={<LoadingState message="Loading portal workspace..." />}>
+    <Routes>
+      <Route element={<MainLayout />}>
+        <Route path="/" element={<RoleHomeRedirect />} />
+
+        {/* Segregated Portal Entry Routes */}
+        <Route
+          path="/citizen"
+          element={
+            <RoleProtectedRoute allowedRoles={['CITIZEN', 'RESPONDER']} requiredPortal="citizen">
+              <CitizenDashboardPage key="citizen" />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/responder"
+          element={
+            <RoleProtectedRoute allowedRoles={['CITIZEN', 'RESPONDER']} requiredPortal="citizen">
+              <CitizenDashboardPage key="responder" initialMode="responder" />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/hospital"
+          element={
+            <RoleProtectedRoute allowedRoles={['HOSPITAL_STAFF']} requiredPortal="hospital">
+              <HospitalDashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN']} requiredPortal="admin">
+              <DashboardPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin/governance"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN']} requiredPortal="admin">
+              <AdminGovernancePage />
+            </RoleProtectedRoute>
+          }
+        />
+
+        {/* Operational Modules Enforced by Role */}
+        <Route
+          path="/emergencies"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN']}>
+              <LiveEmergenciesPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/hospitals"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN']}>
+              <HospitalsPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/ambulances"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF']}>
+              <AmbulancesPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/responders"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF']}>
+              <RespondersPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/patients"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF', 'CITIZEN']}>
+              <PatientsPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/devices"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF', 'CITIZEN']}>
+              <DevicesPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/simulation"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN']}>
+              <SimulationPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/ai-triage"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN']}>
+              <AiTriagePage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/audit-logs"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN']} requiredPortal="admin">
+              <AuditLogsPage />
+            </RoleProtectedRoute>
+          }
+        />
+        <Route
+          path="/settings"
+          element={
+            <RoleProtectedRoute allowedRoles={['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN']}>
+              <SettingsPage />
+            </RoleProtectedRoute>
+          }
+        />
+
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  </Suspense>
+);
 
 export const App: React.FC = () => {
   const { checkAuth } = useAuthStore();
+  const buildPortal = getActiveBuildPortal();
 
   useEffect(() => {
     checkAuth();
@@ -54,41 +224,25 @@ export const App: React.FC = () => {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Public Login Route */}
         <Route path="/login" element={<LoginPage />} />
-
-        {/* Protected Application Routes wrapped in MainLayout */}
         <Route
+          path="/*"
           element={
             <ProtectedRoute>
-              <MainLayout />
+              <Suspense fallback={<LoadingState message="Loading segregated portal..." />}>
+                {buildPortal === 'citizen' ? (
+                  <CitizenPortalRoutes />
+                ) : buildPortal === 'hospital' ? (
+                  <HospitalPortalRoutes />
+                ) : buildPortal === 'admin' ? (
+                  <AdminPortalRoutes />
+                ) : (
+                  <UnifiedPortalRoutes />
+                )}
+              </Suspense>
             </ProtectedRoute>
           }
-        >
-          {/* Main Role-Based Dynamic Dashboard */}
-          <Route path="/" element={<DashboardRouter />} />
-
-          {/* Role Dedicated Route Shortcuts */}
-          <Route path="/admin" element={<DashboardPage />} />
-          <Route path="/hospital" element={<HospitalDashboardPage />} />
-          <Route path="/responder" element={<ResponderDashboardPage />} />
-          <Route path="/citizen" element={<CitizenDashboardPage />} />
-
-          {/* Core Ecosystem Operations */}
-          <Route path="/emergencies" element={<LiveEmergenciesPage />} />
-          <Route path="/hospitals" element={<HospitalsPage />} />
-          <Route path="/ambulances" element={<AmbulancesPage />} />
-          <Route path="/responders" element={<RespondersPage />} />
-          <Route path="/patients" element={<PatientsPage />} />
-          <Route path="/devices" element={<DevicesPage />} />
-          <Route path="/simulation" element={<SimulationPage />} />
-          <Route path="/ai-triage" element={<AiTriagePage />} />
-          <Route path="/audit-logs" element={<AuditLogsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-        </Route>
-
-        {/* Fallback redirect */}
-        <Route path="*" element={<Navigate to="/" replace />} />
+        />
       </Routes>
       <Analytics />
     </BrowserRouter>

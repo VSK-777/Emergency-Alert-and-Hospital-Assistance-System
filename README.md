@@ -108,13 +108,12 @@ Emergency-Alert-and-Hospital-Assistance-System/
 
 ## 4. Implemented Features & Core Capabilities
 
-### 1. React Web Application (Full-Stack Healthcare SaaS)
-- **Role-Based Portals:**
-  - **Citizen / Patient (`/citizen`):** Emergency tracking portal, present-GPS SOS dispatch (works online and locally offline via persistent `localStorage` queue + auto-sync), verified Digital Medical ID, emergency contact cards, and read-only hospital directory.
-  - **Hospital Staff (`/hospital`):** Emergency Department triage command, inbound casualty feed synced via SSE, 1-click Accept/Decline triage modals, inbound Accident Zone map, trauma bay preparation checkpoints, and live bed/ICU capacity management.
-  - **First Responder (`/responder`):** Volunteer field grid with duty availability toggle (`AVAILABLE` / `OFF_DUTY`), GPS synchronization, embedded live Accident Zone radar map, and turn-by-turn routing via OpenStreetMap.
-  - **System Administrator (`/admin` & `/emergencies`):** Network command overview, active alerts counter, paired hardware telemetry, ICU availability, ambulance fleet status, volunteer response KPIs, interactive OpenStreetMap + local offline vector grid dispatch GIS with 500m/140m Accident Zones, and system audit logs.
-  - **CSP Prototype Simulation Lab (`/simulation`):** Interactive 4-tier walkthrough (20 Hz ESP32 IMU/MAX30102 FSM -> 10-second `GPIO 25` buzzer -> BLE/Wi-Fi/Dead-Zone Gateway -> Haversine hospital routing) defaulting to live browser GPS and broadcasting Accident Zones across web maps.
+### 1. React Web Application (Segregated Multi-Portal Healthcare SaaS)
+- **Three Segregated Portals Enforced by Login Type & Build Target:**
+  - **Citizen / Patient Portal (`/citizen`, `src/portals/citizen/`, `build:citizen` -> `dist-citizen/`):** Treats Citizen and Patient as **one unified role (`CITIZEN`)** with personal present-GPS SOS dispatch (online REST/SSE and local offline `localStorage` queue + auto-sync), live `500m`/`140m` Accident Zone map, Digital Medical ID & contacts, personal ESP32/wearable monitoring, read-only hospital directory, AI First-Aid Guide, Simulation Lab, and an integrated **Field Responder Mode** tab (`/responder`) for `RESPONDER` volunteers.
+  - **Hospital Staff Portal (`/hospital`, `src/portals/hospital/`, `build:hospital` -> `dist-hospital/`):** Dedicated Emergency Department triage workspace (`HOSPITAL_STAFF` only) with inbound casualty queue synced via SSE, 1-click Accept/Decline triage modals, inbound Accident Zone map, trauma bay preparation checkpoints, bed/ICU capacity management, and Fleet/Responder/Intake records.
+  - **System Administrator Portal (`/admin` & `/admin/governance`, `src/portals/admin/`, `build:admin` -> `dist-admin/`):** Central network command (`ADMIN` only) with real-time KPIs, **RBAC & Partner Governance** console (toggle user active status, assign user roles, verify hospitals, certify responders), global Fleet/Hospital/Hardware oversight, and System Audit Logs (`/audit-logs`).
+- **Role-Based Access Control Matrix:** See [frontend/README.md](frontend/README.md) for the complete portal/route/API permission table across `CITIZEN`, `RESPONDER`, `HOSPITAL_STAFF`, and `ADMIN`.
 - **Design System & Offline Continuity:** Light Mode default with Dark Mode switch, IndexedDB map tile caching (`leaflet.offline`) + crisp local offline vector grid canvas, and offline SOS queueing.
 
 ### 2. Spring Boot REST API & Geospatial Services
@@ -170,11 +169,15 @@ cd frontend
 # Install dependencies
 npm install
 
-# Start local Vite development server
-npm run dev
+# Start local Vite development server (unified login-gated portals or dedicated portal servers)
+npm run dev           # Unified portal on http://localhost:5173
+npm run dev:citizen   # Standalone Citizen / Patient portal (:5173)
+npm run dev:hospital  # Standalone Hospital Staff portal (:5174)
+npm run dev:admin     # Standalone System Admin portal (:5175)
 
-# Run production build validation
+# Run production build validation (unified dist/ and 3 segregated dist-<portal>/ websites)
 npm run build
+npm run build:portals
 ```
 The frontend dev server runs at `http://localhost:5173` with hot module replacement (HMR).
 
@@ -219,8 +222,8 @@ The frontend is deployed on Vercel as a single-page application (SPA).
 | :--- | :--- | :--- | :--- | :--- |
 | **Backend** | Java 21 Compilation | `mvn clean compile` | **PASSED** | 105 classes compiled cleanly with zero warnings or errors |
 | **Backend** | Spring Boot Tests | `mvn test -f backend/pom.xml` | **PASSED** | Maven Surefire executed successfully |
-| **Frontend** | Simulation & Engine Tests | `npm test --prefix frontend` | **PASSED** | Node unit test runner (`tests/cspSimulationEngine.test.ts`) |
-| **Frontend** | TypeScript & Vite Build | `npm run build --prefix frontend` | **PASSED** | TypeScript compilation (`tsc -b`) and Vite production bundle in `frontend/dist` |
+| **Frontend** | Engine & RBAC Unit Tests | `npm test --prefix frontend` | **PASSED** | Node unit tests (`tests/cspSimulationEngine.test.ts` & `tests/rbac.test.ts`) |
+| **Frontend** | TypeScript & Segregated Portal Builds | `npm run build && npm run build:portals` (in `frontend/`) | **PASSED** | TypeScript (`tsc -b`), unified `dist/`, plus `dist-citizen/`, `dist-hospital/`, `dist-admin/` |
 | **Mobile** | Flutter Analyze & Tests | `flutter analyze --no-fatal-infos && flutter test --no-pub` | **PASSED** | Static analysis clean and Flutter unit/widget suites passing |
 | **Symlink Audit** | Repository Integrity | `git ls-files -s \| grep 120000` | **PASSED** | Zero symbolic links tracked in Git |
 

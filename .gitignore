@@ -37,6 +37,7 @@ captures/
 # Node / Web App
 node_modules/
 dist/
+dist-*/
 .vercel/
 .npm
 npm-debug.log*

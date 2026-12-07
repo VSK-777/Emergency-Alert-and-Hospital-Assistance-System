@@ -5,10 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:citizen": "node scripts/portal.mjs dev citizen",
+    "dev:hospital": "node scripts/portal.mjs dev hospital",
+    "dev:admin": "node scripts/portal.mjs dev admin",
     "build": "tsc -b && vite build",
+    "build:citizen": "tsc -b && node scripts/portal.mjs build citizen",
+    "build:hospital": "tsc -b && node scripts/portal.mjs build hospital",
+    "build:admin": "tsc -b && node scripts/portal.mjs build admin",
+    "build:portals": "tsc -b && node scripts/portal.mjs build citizen && node scripts/portal.mjs build hospital && node scripts/portal.mjs build admin",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test tests/cspSimulationEngine.test.ts"
+    "test": "node --test tests/cspSimulationEngine.test.ts tests/rbac.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

@@ -36,7 +36,13 @@ const MISSION_STAGES = [
   { code: 'COMPLETED', label: 'Completed' },
 ];
 
-export const ResponderDashboardPage: React.FC = () => {
+interface ResponderDashboardPageProps {
+  embedded?: boolean;
+}
+
+export const ResponderDashboardPage: React.FC<ResponderDashboardPageProps> = ({
+  embedded = false,
+}) => {
   const { user } = useAuthStore();
   const sseActiveIncidents = useEmergencyStore((s) => s.activeIncidents);
   const [responder, setResponder] = useState<Responder | null>(null);
@@ -168,19 +174,83 @@ export const ResponderDashboardPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header & Availability Bar */}
-      <PageHeader
-        title={user?.fullName || 'First Responder'}
-        description={`${responder?.organization || 'VVIT NSS Unit Volunteer'} · ${
-          responder?.specialization || 'Community Emergency First Responder'
-        }`}
-        icon={<HeartHandshake className="h-5 w-5 text-[#10B981]" />}
-        badge={
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {responder?.verificationStatus || 'VERIFIED VOLUNTEER'}
-          </span>
-        }
-        actions={
+      {!embedded ? (
+        <PageHeader
+          title={user?.fullName || 'First Responder'}
+          description={`${responder?.organization || 'VVIT NSS Unit Volunteer'} · ${
+            responder?.specialization || 'Community Emergency First Responder'
+          }`}
+          icon={<HeartHandshake className="h-5 w-5 text-[#10B981]" />}
+          badge={
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {responder?.verificationStatus || 'VERIFIED VOLUNTEER'}
+            </span>
+          }
+          actions={
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-1.5">
+                <div className="text-left">
+                  <p className="text-xs font-bold text-[var(--text-primary)] leading-none">
+                    {isAvailable ? 'Available' : 'Off-Duty'}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-secondary)] mt-0.5 leading-none">
+                    {isAvailable ? 'Receiving dispatch alerts' : 'Alerts paused'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isAvailable}
+                  aria-label="Toggle responder availability"
+                  onClick={handleToggleAvailability}
+                  className={cn(
+                    'relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors',
+                    isAvailable ? 'bg-[#10B981]' : 'bg-slate-300 dark:bg-slate-700'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition',
+                      isAvailable ? 'translate-x-5' : 'translate-x-0'
+                    )}
+                  />
+                </button>
+              </div>
+
+              <SecondaryButton
+                size="sm"
+                leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+                onClick={fetchResponderData}
+              >
+                Refresh
+              </SecondaryButton>
+            </div>
+          }
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#10B981]/15 text-[#10B981]">
+              <HeartHandshake className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-bold text-[var(--text-primary)]">
+                  Field Responder Dispatch Mode
+                </p>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-900/60 bg-emerald-100/80 dark:bg-emerald-950/60 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <ShieldCheck className="h-3 w-3" />
+                  {responder?.verificationStatus || 'VERIFIED VOLUNTEER'}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {responder?.organization || 'VVIT NSS Unit Volunteer'} ·{' '}
+                {responder?.specialization || 'Community Emergency First Responder'}
+              </p>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2.5 rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface)] px-3 py-1.5">
               <div className="text-left">
@@ -188,7 +258,7 @@ export const ResponderDashboardPage: React.FC = () => {
                   {isAvailable ? 'Available' : 'Off-Duty'}
                 </p>
                 <p className="text-[10px] text-[var(--text-secondary)] mt-0.5 leading-none">
-                  {isAvailable ? 'Receiving dispatch alerts' : 'Alerts paused'}
+                  {isAvailable ? 'Receiving alerts' : 'Alerts paused'}
                 </p>
               </div>
               <button
@@ -219,8 +289,8 @@ export const ResponderDashboardPage: React.FC = () => {
               Refresh
             </SecondaryButton>
           </div>
-        }
-      />
+        </div>
+      )}
 
       {actionError && (
         <EmergencyAlertBanner

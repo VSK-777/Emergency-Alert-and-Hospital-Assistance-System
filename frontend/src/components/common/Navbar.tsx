@@ -17,6 +17,7 @@ import { useNotificationStore } from '../../store/notificationStore';
 import { useThemeStore } from '../../store/themeStore';
 import { StatusBadge } from './Badge';
 import { BrandIcon } from './BrandIcon';
+import { PORTAL_DEFINITIONS, getActiveBuildPortal, getPortalForRole } from '../../config/rbac';
 import { cn } from '../../utils/cn';
 
 interface NavbarProps {
@@ -29,6 +30,9 @@ export const ApplicationHeader: React.FC<NavbarProps> = ({ onOpenMobileMenu }) =
   const { notifications, toggleDrawer } = useNotificationStore();
   const { theme, toggleTheme } = useThemeStore();
   const location = useLocation();
+  const buildPortal = getActiveBuildPortal();
+  const activePortalDef =
+    PORTAL_DEFINITIONS[buildPortal === 'unified' ? getPortalForRole(user?.role) : buildPortal];
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -39,28 +43,31 @@ export const ApplicationHeader: React.FC<NavbarProps> = ({ onOpenMobileMenu }) =
         case 'HOSPITAL_STAFF':
           return 'Hospital Emergency Command';
         case 'RESPONDER':
-          return 'Responder Dispatch Console';
+          return 'Citizen / Patient Portal · Field Responder Mode';
         case 'CITIZEN':
-          return 'Citizen Emergency Services';
+          return 'Citizen / Patient Emergency Portal';
         case 'ADMIN':
         default:
-          return 'Command Center Overview';
+          return 'Admin Command Center';
       }
     }
+    if (path === '/admin/governance') return 'Role Access & Partner Governance';
     if (path === '/admin') return 'System Administration';
     if (path === '/hospital') return 'Hospital Emergency Command';
-    if (path === '/responder') return 'Responder Dispatch Console';
-    if (path === '/citizen') return 'Citizen Emergency Services';
+    if (path === '/responder') return 'Citizen / Patient Portal · Field Responder Mode';
+    if (path === '/citizen') return 'Citizen / Patient Emergency Portal';
     if (path.includes('emergencies')) return 'Live Emergency Incidents';
     if (path.includes('hospitals')) return 'Partner Hospital Network';
     if (path.includes('ambulances')) return 'Ambulance Fleet Operations';
     if (path.includes('responders')) return 'First Responder Network';
     if (path.includes('patients'))
-      return user?.role === 'CITIZEN' ? 'My Digital Medical ID' : 'Patients Directory';
+      return user?.role === 'CITIZEN' ? 'My Digital Medical ID' : 'Citizen / Patient Registry';
     if (path.includes('devices')) return 'ESP32 Hardware & Wearables';
     if (path.includes('simulation')) return 'CSP Prototype Simulation Lab';
     if (path.includes('ai-triage'))
-      return user?.role === 'CITIZEN' ? 'AI First-Aid Guidance' : 'AI Clinical Triage';
+      return user?.role === 'CITIZEN' || user?.role === 'RESPONDER'
+        ? 'AI First-Aid Guidance'
+        : 'AI Clinical Triage';
     if (path.includes('audit-logs')) return 'System Audit Logs';
     if (path.includes('settings')) return 'Account Settings & Medical ID';
     return 'Emergency Operations Center';
@@ -124,6 +131,9 @@ export const ApplicationHeader: React.FC<NavbarProps> = ({ onOpenMobileMenu }) =
             >
               <span className={cn('h-1.5 w-1.5 rounded-full', sse.dot)} />
               <span>{sse.label}</span>
+            </span>
+            <span className="hidden xl:inline-flex items-center rounded-full border border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/35 px-2 py-0.5 text-[10px] font-bold tracking-wider text-[#2563EB] dark:text-[#38BDF8]">
+              {activePortalDef.badgeText}
             </span>
           </div>
         </div>

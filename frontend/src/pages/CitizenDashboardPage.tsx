@@ -7,15 +7,19 @@ import {
   Cpu,
   Crosshair,
   FlaskConical,
+  HeartHandshake,
   HeartPulse,
   MapPin,
   PhoneCall,
   Radio,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { cn } from '../utils/cn';
+import { ResponderDashboardPage } from './ResponderDashboardPage';
 import { useAuthStore } from '../store/authStore';
 import { useEmergencyStore } from '../store/emergencyStore';
 import { emergencyApi } from '../api/emergencies';
@@ -57,8 +61,18 @@ function haversineDistanceKm(lat1: number, lng1: number, lat2: number, lng2: num
   return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
-export const CitizenDashboardPage: React.FC = () => {
+interface CitizenDashboardPageProps {
+  initialMode?: 'citizen' | 'responder';
+}
+
+export const CitizenDashboardPage: React.FC<CitizenDashboardPageProps> = ({
+  initialMode,
+}) => {
   const { user } = useAuthStore();
+  const isResponderRole = user?.role === 'RESPONDER';
+  const [activeTab, setActiveTab] = useState<'citizen' | 'responder'>(
+    initialMode ?? (isResponderRole ? 'responder' : 'citizen')
+  );
   const offlineIncidents = useEmergencyStore((s) => s.offlineIncidents);
   const triggerOfflineSosIncident = useEmergencyStore((s) => s.triggerOfflineSosIncident);
   const cancelStoreIncident = useEmergencyStore((s) => s.cancelIncident);
@@ -259,8 +273,8 @@ export const CitizenDashboardPage: React.FC = () => {
     <div className="space-y-6">
       {/* Page Header & Location Telemetry */}
       <PageHeader
-        title={`Welcome, ${user?.fullName || 'Citizen Member'}`}
-        description="Emergency SOS dispatch, live hospital routing, ESP32 hardware monitoring, and Digital Medical ID."
+        title={`Welcome, ${user?.fullName || 'Citizen / Patient Member'}`}
+        description="Unified Citizen & Patient emergency SOS, live Accident Zone map, hardware monitoring, Digital Medical ID, and Field Responder mode."
         icon={<HeartPulse className="h-5 w-5 text-[#2563EB]" />}
         badge={
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-mono text-[var(--text-secondary)]">
@@ -296,7 +310,113 @@ export const CitizenDashboardPage: React.FC = () => {
         }
       />
 
-      {sosFeedbackError && (
+      {/* Unified Citizen / Patient Portal Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('citizen')}
+            className={cn(
+              'inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer',
+              activeTab === 'citizen'
+                ? 'bg-[#2563EB] text-white shadow-xs'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-secondary)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            <HeartPulse className="h-3.5 w-3.5" />
+            <span>Citizen / Patient Care &amp; SOS</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('responder')}
+            className={cn(
+              'inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer',
+              activeTab === 'responder'
+                ? 'bg-[#10B981] text-white shadow-xs'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-secondary)] hover:text-[var(--text-primary)]'
+            )}
+          >
+            <HeartHandshake className="h-3.5 w-3.5" />
+            <span>Field Responder Mode</span>
+            {isResponderRole && (
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
+                  activeTab === 'responder'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                )}
+              >
+                ACTIVE ROLE
+              </span>
+            )}
+          </button>
+        </div>
+
+        <span className="px-2.5 text-[11px] font-medium text-[var(--text-secondary)]">
+          Citizen &amp; Patient Unified Portal
+        </span>
+      </div>
+
+      {activeTab === 'responder' ? (
+        isResponderRole ? (
+          <ResponderDashboardPage embedded />
+        ) : (
+          <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-6 space-y-4">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 text-[#10B981]">
+                <HeartHandshake className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-color)] bg-[var(--bg-surface-secondary)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Integrated Responder Workspace
+                </span>
+                <h2 className="text-base font-bold text-[var(--text-primary)]">
+                  Field Responder Dispatch is Controlled by Responder Certification
+                </h2>
+                <p className="text-xs sm:text-[13px] text-[var(--text-secondary)] leading-relaxed max-w-2xl">
+                  Patients and Citizens share this single unified portal for personal SOS, Medical ID, and ESP32 wearables. Verified NSS / community volunteers also operate inside this same portal via Field Responder Mode.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)]/50 p-3.5 space-y-1">
+                <p className="font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#10B981]" />
+                  Current Account Scope ({user?.role || 'CITIZEN'})
+                </p>
+                <p className="text-[var(--text-secondary)]">
+                  You have full access to SOS triggering, offline GPS queueing, Accident Zones, Digital Medical ID, and personal hardware telemetry.
+                </p>
+              </div>
+              <div className="rounded-lg border border-[var(--border-color)] bg-[var(--bg-surface-secondary)]/50 p-3.5 space-y-1">
+                <p className="font-bold text-[var(--text-primary)]">
+                  Want to Claim Nearby Citizen SOS Alerts?
+                </p>
+                <p className="text-[var(--text-secondary)]">
+                  Sign in with a Volunteer First Responder account (or ask a System Admin to assign the <span className="font-mono">RESPONDER</span> role in Governance) to unlock live dispatch claiming here.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <PrimaryButton size="sm" onClick={() => setActiveTab('citizen')}>
+                Return to Citizen / Patient Care &amp; SOS
+              </PrimaryButton>
+              <Link
+                to="/settings"
+                className={buttonClasses({ variant: 'secondary', size: 'sm' })}
+              >
+                View My Profile Role
+              </Link>
+            </div>
+          </section>
+        )
+      ) : (
+        <div className="space-y-6">
+          {sosFeedbackError && (
         <EmergencyAlertBanner
           tone="warning"
           badgeText="DISPATCH NOTICE"
@@ -577,6 +697,8 @@ export const CitizenDashboardPage: React.FC = () => {
           </Link>
         }
       />
+        </div>
+      )}
 
       {/* Cancel False Alarm Confirmation Dialog */}
       <ConfirmationDialog

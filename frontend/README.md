@@ -16,13 +16,27 @@
 
 ## Overview
 
-The Web Platform serves as the central command, triage, and multi-role operations portal for the Emergency Alert and Hospital Assistance System. Deployed on Vercel at `https://frontend-seven-zeta-99.vercel.app`, it is designed with a clinical-grade Healthcare SaaS aesthetic, featuring **Light Mode as default**, full **Dark Mode support** with an instant navbar switch, and four dedicated role dashboards:
+The Web Platform serves as the central command, triage, and multi-portal operations suite for the Emergency Alert and Hospital Assistance System. Deployed on Vercel at `https://frontend-seven-zeta-99.vercel.app`, it is designed with a clinical-grade Healthcare SaaS aesthetic, featuring **Light Mode as default**, full **Dark Mode support**, Login-Type portal selection, and **three segregated portal architectures**:
 
-1. **System Administrator (`/admin` & `/emergencies`):** Network command overview, active alerts counter, ESP32 sensor telemetry, ICU availability, ambulance fleet status, volunteer response KPIs, interactive OpenStreetMap + local offline vector grid dispatch GIS displaying live `500m`/`140m` Accident Zones, and system audit logs.
-2. **Hospital Staff (`/hospital`):** Emergency department triage center, inbound incident queue synced via SSE, 1-click Accept / Decline modals, trauma bay preparation milestones, inbound Accident Zone map, and live bed/ICU capacity management.
-3. **First Responder (`/responder`):** Volunteer field command with duty toggle (`AVAILABLE` / `OFF_DUTY`), GPS synchronization, embedded Accident Zone radar map, nearby unclaimed incident feed, and OpenStreetMap routing.
-4. **Citizen / Patient (`/citizen`):** Present-GPS SOS dispatch (works online via REST/SSE and locally offline via persistent `localStorage` queue + auto-sync), paired ESP32 triage sensor telemetry, live Accident Zone locator map, read-only hospital directory, and Digital Medical ID.
-5. **CSP Prototype Simulation Lab (`/simulation`):** Interactive 4-tier end-to-end walkthrough (20 Hz IMU/MAX30102 FSM -> 10-second `GPIO 25` buzzer window -> `20B`/`19B` BLE packets -> Haversine hospital routing & cost tracker) defaulting to live browser GPS and broadcasting simulated Accident Zones to all web maps.
+1. **Citizen / Patient Portal (`src/portals/citizen/`, `/citizen` — Unified Role, Dev Port `5173`, `dist-citizen/`):** Treats Citizen and Patient as one unified identity. Features present-GPS SOS dispatch (works online via REST/SSE and locally offline via persistent `localStorage` queue + auto-sync), live `500m`/`140m` Accident Zone map, paired ESP32 telemetry, Digital Medical ID & emergency contacts (`/patients` for own dossier), read-only hospital directory, AI First-Aid Guide, Prototype Simulation Lab, and an integrated **Field Responder Mode** tab (`/responder` route) for verified `RESPONDER` volunteers. Public self-registration is exclusive to this portal.
+2. **Hospital Staff Portal (`src/portals/hospital/`, `/hospital` — Dev Port `5174`, `dist-hospital/`):** Dedicated Emergency Department triage workspace (`HOSPITAL_STAFF` only) with inbound SSE casualty queue, 1-click Accept/Decline triage modals, trauma bay preparation milestones, Hospital Perimeter Accident Zone map, assigned bed/ICU capacity management, Ambulance Fleet & Responder coordination, and inbound patient intake records. Cannot access Citizen SOS vaults or Admin governance.
+3. **System Administrator Portal (`src/portals/admin/`, `/admin` & `/admin/governance` — Dev Port `5175`, `dist-admin/`):** Central command & governance console (`ADMIN` only) with network KPIs, global Accident Zone GIS, **RBAC & Partner Governance** console (toggle user active status, assign user roles, certify responders, verify hospitals), full fleet & emergency moderation, and immutable System Audit Logs (`/audit-logs`).
+
+---
+
+## Role-Based Access Control (RBAC) Matrix
+
+| Capability / Module | Citizen / Patient (`CITIZEN`) | Responder (`RESPONDER`, in Citizen Portal) | Hospital Staff (`HOSPITAL_STAFF`) | System Admin (`ADMIN`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Dedicated Website / Portal** | Citizen / Patient Portal (`/citizen`) | Citizen / Patient Portal (`Field Responder Mode`) | Hospital Staff Portal (`/hospital`) | Admin Command Portal (`/admin`) |
+| **Public Self-Registration** | Yes | Yes (Volunteer review) | No (Admin provisioned) | No (Admin provisioned) |
+| **Present-GPS & Offline SOS** | Yes (Full + Zone Map) | Yes (Shared Portal) | View Inbound Alerts | Network Oversight |
+| **Field Responder Mission Dispatch** | Mode Info / Upgrade | Yes (Duty Toggle & Claim) | View Responder Network | Manage & Certify |
+| **Digital Medical ID / Contacts** | Own Profile Only (`/patients`) | Blocked from Global Directory | Inbound Intake Records | Full Registry (`/patients`) |
+| **Hospital Triage Accept / Capacity** | Read-Only Directory | Read-Only Directory | Yes (Assigned Hospital) | Verify & Manage All |
+| **Ambulance Fleet Controls** | Blocked | Blocked | View & Status Dispatch | Full Fleet Management |
+| **ESP32 & Smartwatch Telemetry** | Own Paired Devices | Blocked | Inbound Casualty Feeds | Global Fleet & Telemetry |
+| **RBAC Governance & Audit Logs** | Blocked | Blocked | Blocked | Yes (`/admin/governance`, `/audit-logs`) |
 
 ---
 
@@ -36,7 +50,7 @@ The Web Platform serves as the central command, triage, and multi-role operation
   - Success Indicator Green: `#16865C`
   - Warning Status Amber: `#D97706`
   - Telemetry & Sensor Accent Purple: `#7C3AED`
-- **Role Isolation:** Strict role-based navigation and route guards. Citizens cannot access other citizens' medical records or administrative device fleets; Hospital Staff and Responders only access their respective operational workflows.
+- **Role Isolation:** Strict role-based navigation, Login Type gating (`canAccessPortal`), frontend route guards (`RoleProtectedRoute`), Spring Security `@PreAuthorize` checks, and optional standalone portal builds (`VITE_PORTAL=citizen|hospital|admin`). Patients and Citizens always share the unified `CITIZEN` portal, with First Responder workflows integrated via Field Responder Mode.
 
 ---
 
@@ -56,9 +70,13 @@ The Web Platform serves as the central command, triage, and multi-role operation
 ## Scripts
 
 ```bash
-npm run dev        # Start Vite dev server on http://localhost:5173
-npm test           # Run Node unit tests (tests/cspSimulationEngine.test.ts)
-npm run lint       # Run oxlint static checks
-npm run build      # TypeScript compile and Vite production build
-npm run preview    # Preview production bundle locally
+npm run dev           # Unified multi-portal dev server on http://localhost:5173
+npm run dev:citizen   # Standalone Citizen / Patient portal dev server (:5173)
+npm run dev:hospital  # Standalone Hospital Staff portal dev server (:5174)
+npm run dev:admin     # Standalone System Admin portal dev server (:5175)
+npm test              # Run Node unit tests (simulation engine & RBAC policy suites)
+npm run lint          # Run oxlint static checks
+npm run build         # Unified TypeScript compile + Vite production bundle (dist/)
+npm run build:portals # Build all 3 segregated websites (dist-citizen/, dist-hospital/, dist-admin/)
+npm run preview       # Preview production bundle locally
 ```
