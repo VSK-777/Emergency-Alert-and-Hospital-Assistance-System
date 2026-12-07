@@ -19,6 +19,7 @@ import '../views/profile/medical_id_screen.dart';
 import '../views/profile/profile_screen.dart';
 import '../views/responder/responder_dashboard_screen.dart';
 import '../views/shell/mobile_shell_screen.dart';
+import '../views/simulation/simulation_screen.dart';
 import '../views/sos/sos_screen.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
@@ -126,6 +127,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/watch',
         builder: (context, state) => const HardwareTriageScreen(),
+      ),
+      GoRoute(
+        path: '/simulation',
+        builder: (context, state) => const SimulationScreen(),
       ),
       GoRoute(
         path: '/medical-id',

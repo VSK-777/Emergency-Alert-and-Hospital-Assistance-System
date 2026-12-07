@@ -17,6 +17,7 @@ import { DevicesPage } from './pages/DevicesPage';
 import { AiTriagePage } from './pages/AiTriagePage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { SimulationPage } from './pages/SimulationPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated } = useAuthStore();
@@ -80,6 +81,7 @@ export const App: React.FC = () => {
           <Route path="/responders" element={<RespondersPage />} />
           <Route path="/patients" element={<PatientsPage />} />
           <Route path="/devices" element={<DevicesPage />} />
+          <Route path="/simulation" element={<SimulationPage />} />
           <Route path="/ai-triage" element={<AiTriagePage />} />
           <Route path="/audit-logs" element={<AuditLogsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

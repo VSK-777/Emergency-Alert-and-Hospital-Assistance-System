@@ -1,0 +1,197 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:emergency_assistance_app/core/theme/app_theme.dart';
+import 'package:emergency_assistance_app/models/hospital_model.dart';
+import 'package:emergency_assistance_app/providers/hospital_provider.dart';
+import 'package:emergency_assistance_app/providers/simulation_provider.dart';
+import 'package:emergency_assistance_app/services/ble_service.dart';
+import 'package:emergency_assistance_app/views/simulation/simulation_screen.dart';
+
+void main() {
+  group('CSP Prototype Simulation Engine (Group Documentation.pdf)', () {
+    test('enforces 3.20g impact -> 400ms capture -> 3.0s stillness -> 15s countdown -> 0xEE dispatch', () {
+      final notifier = SimulationNotifier(autoStartLoop: false);
+      addTearDown(notifier.dispose);
+
+      expect(notifier.state.fsmState, SimFsmState.normalMonitoring);
+
+      // Routine bump (1.54g < 3.20g) must NOT trigger impact candidate
+      notifier.triggerRoutineRoadBump();
+      notifier.stepSimulation(50);
+      expect(notifier.state.fsmState, SimFsmState.normalMonitoring);
+
+      // Bench drop impact (3.85g >= 3.20g)
+      notifier.triggerImpact(3.85);
+      notifier.stepSimulation(50);
+      expect(notifier.state.fsmState, SimFsmState.impactCandidate);
+
+      // Advance 400ms -> IMMOBILITY_CHECK
+      for (int i = 0; i < 8; i++) {
+        notifier.stepSimulation(50);
+      }
+      expect(notifier.state.fsmState, SimFsmState.immobilityCheck);
+
+      // Advance 3000ms stillness -> COUNTDOWN (15s) + 19B 0xEE packet
+      for (int i = 0; i < 60; i++) {
+        notifier.stepSimulation(50);
+      }
+      expect(notifier.state.fsmState, SimFsmState.countdown);
+      expect(notifier.state.countdownSec, 15);
+      expect(notifier.state.latestEmergencyPacket, isNotNull);
+      expect(notifier.state.latestEmergencyPacket!.lengthBytes, 19);
+      expect(notifier.state.latestEmergencyPacket!.checksumValid, isTrue);
+
+      // Advance 15000ms countdown -> EMERGENCY_ALERT
+      for (int i = 0; i < 300; i++) {
+        notifier.stepSimulation(50);
+      }
+      expect(notifier.state.fsmState, SimFsmState.emergencyAlert);
+      expect(notifier.state.dispatchedCount, 1);
+      expect(notifier.state.ringBuffer.length, 1);
+      expect(notifier.state.ringBuffer.first.synced, isTrue);
+      expect(notifier.state.traumaPrepStage, SimTraumaPrepStage.preAlerted);
+      expect(notifier.state.totalExpenseInr, 6150);
+    });
+
+    test('aborts back to NORMAL_MONITORING if post-impact motion exceeds 0.875g during 3s stillness', () {
+      final notifier = SimulationNotifier(autoStartLoop: false);
+      addTearDown(notifier.dispose);
+
+      notifier.triggerImpactWithMotionAbort();
+      notifier.stepSimulation(50);
+      expect(notifier.state.fsmState, SimFsmState.impactCandidate);
+
+      // Enter IMMOBILITY_CHECK
+      for (int i = 0; i < 10; i++) {
+        notifier.stepSimulation(50);
+      }
+      // Post-impact motion should trigger automatic abort back to normalMonitoring
+      for (int i = 0; i < 10; i++) {
+        notifier.stepSimulation(50);
+      }
+      expect(notifier.state.fsmState, SimFsmState.normalMonitoring);
+      expect(notifier.state.abortedCount, 1);
+      expect(notifier.state.dispatchedCount, 0);
+    });
+
+    test('GPIO 33 / BLE CANCEL immediately stops countdown and resets after 3s', () {
+      final notifier = SimulationNotifier(autoStartLoop: false);
+      addTearDown(notifier.dispose);
+
+      notifier.triggerImpact(4.85);
+      for (int i = 0; i < 70; i++) {
+        notifier.stepSimulation(50);
+      }
+      expect(notifier.state.fsmState, SimFsmState.countdown);
+
+      notifier.cancelEmergency('GPIO_33');
+      expect(notifier.state.fsmState, SimFsmState.cancelled);
+      expect(notifier.state.buzzerActive, isFalse);
+
+      // Advance 3.0s dwell -> NORMAL_MONITORING
+      for (int i = 0; i < 61; i++) {
+        notifier.stepSimulation(50);
+      }
+      expect(notifier.state.fsmState, SimFsmState.normalMonitoring);
+      expect(notifier.state.dispatchedCount, 0);
+    });
+
+    test('rural dead zone queues 19B 0xEE packets in 10-slot offline FIFO buffer and flushes on reconnect', () {
+      final notifier = SimulationNotifier(autoStartLoop: false);
+      addTearDown(notifier.dispose);
+
+      notifier.setLinkMode(SimNetworkLinkMode.deadZoneOffline);
+      notifier.triggerImpact(4.10);
+
+      // 400ms + 3000ms + 15000ms = 18400ms (368 steps of 50ms)
+      for (int i = 0; i < 370; i++) {
+        notifier.stepSimulation(50);
+      }
+      expect(notifier.state.fsmState, SimFsmState.emergencyAlert);
+      expect(notifier.state.queuedOfflineCount, 1);
+      expect(notifier.state.ringBuffer.first.synced, isFalse);
+
+      // Restore link -> flushes buffer automatically
+      notifier.setLinkMode(SimNetworkLinkMode.bleAndCellular);
+      expect(notifier.state.queuedOfflineCount, 0);
+      expect(notifier.state.ringBuffer.first.synced, isTrue);
+    });
+
+    test('binary 20B TelemetryPacket and 19B EmergencyPacket round-trip decode cleanly via BleTriageService', () {
+      final ble = BleTriageService();
+      final tBytes = SimulationNotifier.encodeTelemetryPacket20B(
+        fsmState: SimFsmState.countdown,
+        fingerDetected: true,
+        heartRate: 122,
+        spo2: 94,
+        signalQuality: 92,
+        accelX: 0.1,
+        accelY: -0.1,
+        accelZ: 0.99,
+        accelMag: 1.0,
+        countdownSec: 12,
+        seqNum: 7,
+      );
+      final tDecoded = ble.decodeTelemetryPacket(tBytes);
+      expect(tDecoded, isNotNull);
+      expect(tDecoded!.deviceState, 3);
+      expect(tDecoded.isSimulationMode, isTrue);
+      expect(tDecoded.heartRate, 122);
+      expect(tDecoded.spo2, 94);
+      expect(tDecoded.countdownSec, 12);
+
+      final eBytes = SimulationNotifier.encodeEmergencyPacket19B(
+        eventId: 1042,
+        eventState: SimFsmState.emergencyAlert,
+        peakAccelG: 3.85,
+        stillnessSec: 15.0,
+        hrAtEvent: 124,
+        spo2AtEvent: 94,
+        uptimeSec: 90,
+      );
+      final eDecoded = ble.decodeEmergencyPacket(eBytes);
+      expect(eDecoded, isNotNull);
+      expect(eDecoded!.eventId, 1042);
+      expect(eDecoded.peakAccelG, closeTo(3.85, 0.01));
+      expect(eDecoded.stillnessSec, closeTo(15.0, 0.1));
+    });
+
+    test('Section 4.4 50-trial lab benchmark passes 30/30 drops and 0/20 bump false alarms', () {
+      final notifier = SimulationNotifier(autoStartLoop: false);
+      addTearDown(notifier.dispose);
+
+      final report = notifier.runBenchSuite();
+      expect(report.dropTrialsRun, 30);
+      expect(report.dropTrialsDetected, 30);
+      expect(report.bumpTrialsRun, 20);
+      expect(report.bumpFalseAlarms, 0);
+      expect(report.avgCloudSyncMs, lessThan(1200));
+    });
+
+    testWidgets('SimulationScreen renders cleanly at narrow mobile width without overflow', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            hospitalsProvider.overrideWith((ref) async => <HospitalModel>[]),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const SizedBox(
+              width: 360,
+              child: SimulationScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('CSP Prototype Simulation'), findsOneWidget);
+      expect(find.text('Drop 3.85g + 3s Rest'), findsOneWidget);
+      expect(find.text('Run 30+20 Lab Suite'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

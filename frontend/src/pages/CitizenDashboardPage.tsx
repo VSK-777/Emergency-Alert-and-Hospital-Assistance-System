@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Cpu,
   Crosshair,
+  FlaskConical,
   HeartPulse,
   MapPin,
   PhoneCall,
@@ -266,6 +267,13 @@ export const CitizenDashboardPage: React.FC = () => {
         }
         actions={
           <>
+            <Link
+              to="/simulation"
+              className={buttonClasses({ variant: 'secondary', tone: 'blue', size: 'sm' })}
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+              <span>Simulation Lab</span>
+            </Link>
             <SecondaryButton
               size="sm"
               leftIcon={<Crosshair className="h-3.5 w-3.5" />}

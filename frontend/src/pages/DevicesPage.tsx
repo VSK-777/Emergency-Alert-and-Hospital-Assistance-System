@@ -10,6 +10,7 @@ import {
   Cpu,
   FileCode,
   Flame,
+  FlaskConical,
   Gauge,
   Heart,
   Plus,
@@ -18,12 +19,14 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { deviceApi } from '../api/devices';
 import { emergencyApi } from '../api/emergencies';
 import { useAuthStore } from '../store/authStore';
 import type { DetectionEvent, HardwareDevice, HardwareTelemetry } from '../types';
 import { Modal } from '../components/common/Modal';
 import {
+  buttonClasses,
   ConfirmationDialog,
   DataTable,
   type DataTableColumn,
@@ -412,6 +415,13 @@ export const DevicesPage: React.FC = () => {
         }
         actions={
           <>
+            <Link
+              to="/simulation"
+              className={buttonClasses({ variant: 'secondary', tone: 'blue', size: 'sm' })}
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
+              <span>Simulation Lab</span>
+            </Link>
             <SecondaryButton
               size="sm"
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}

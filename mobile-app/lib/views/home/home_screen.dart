@@ -403,9 +403,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               SectionHeader(
                 title: 'ESP32 Hardware Triage Node',
                 subtitle: 'BLE GATT + Wi-Fi accident detection sensor link',
-                trailing: TextButton(
-                  onPressed: () => context.push('/hardware'),
-                  child: const Text('Configure'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: () => context.push('/simulation'),
+                      child: const Text('Simulate'),
+                    ),
+                    TextButton(
+                      onPressed: () => context.push('/hardware'),
+                      child: const Text('Configure'),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 8),
@@ -569,6 +578,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     title: 'ESP32 Hardware',
                     subtitle: 'Sensor & Wi-Fi link',
                     onTap: () => context.push('/hardware'),
+                  ),
+                  _quickActionTile(
+                    context,
+                    icon: Icons.science_outlined,
+                    color: c.blue,
+                    title: 'CSP Simulation',
+                    subtitle: 'Bench & 4-tier test',
+                    onTap: () => context.push('/simulation'),
+                  ),
+                  _quickActionTile(
+                    context,
+                    icon: AppIcons.notifications,
+                    color: c.danger,
+                    title: 'Alert Feed',
+                    subtitle: 'Live notifications',
+                    onTap: () => context.push('/notifications'),
                   ),
                 ],
               ),

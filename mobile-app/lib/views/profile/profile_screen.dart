@@ -315,6 +315,49 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
               const SizedBox(height: 16),
 
+              // Prototype Simulation Lab Shortcut (All Roles)
+              SaaSCard(
+                onTap: () => context.push('/simulation'),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: c.cyan.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(Icons.science_outlined, color: c.cyan, size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'CSP Prototype Simulation Lab',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Test 3.20g impact FSM, 20B/19B BLE packets & triage flow',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, color: c.textSecondary),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
               // Privacy Consent Toggle
               SaaSCard(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

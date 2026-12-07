@@ -58,6 +58,7 @@ export const ApplicationHeader: React.FC<NavbarProps> = ({ onOpenMobileMenu }) =
     if (path.includes('patients'))
       return user?.role === 'CITIZEN' ? 'My Digital Medical ID' : 'Patients Directory';
     if (path.includes('devices')) return 'ESP32 Hardware & Wearables';
+    if (path.includes('simulation')) return 'CSP Prototype Simulation Lab';
     if (path.includes('ai-triage'))
       return user?.role === 'CITIZEN' ? 'AI First-Aid Guidance' : 'AI Clinical Triage';
     if (path.includes('audit-logs')) return 'System Audit Logs';

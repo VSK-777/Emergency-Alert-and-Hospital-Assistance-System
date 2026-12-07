@@ -15,6 +15,7 @@ import {
   ChevronRight,
   HeartPulse,
   ShieldCheck,
+  FlaskConical,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useEmergencyStore } from '../../store/emergencyStore';
@@ -113,6 +114,13 @@ export const ApplicationSidebar: React.FC<SidebarProps> = ({
       icon: Cpu,
       group: 'network',
       roles: ['ADMIN', 'HOSPITAL_STAFF', 'CITIZEN'],
+    },
+    {
+      to: '/simulation',
+      label: 'Prototype Simulation',
+      icon: FlaskConical,
+      group: 'network',
+      roles: ['ADMIN', 'HOSPITAL_STAFF', 'RESPONDER', 'CITIZEN'],
     },
     {
       to: '/ai-triage',
